@@ -166,6 +166,10 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addNode(name: String, host: String, username: String, password: String) {
+        if (name.isBlank() || host.isBlank() || username.isBlank() || password.isEmpty()) {
+            _state.value = _state.value.copy(error = "Enter a node name, LAN IP/hostname, Telnet username and password.")
+            return
+        }
         viewModelScope.launch {
             val id = nodeDao.upsert(NodeEntity(name = name.trim(), host = host.trim(), username = username.trim(), encryptedPassword = "stored-in-keystore-vault"))
             vault.put(id, password)
@@ -196,8 +200,10 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
 
     private suspend fun refreshNow() {
         val active = client ?: return
+        val selectedNode = _state.value.nodes.firstOrNull { it.id == _state.value.activeNodeId }
         try {
             val status = active.execute("uptime; free | grep Mem", 15_000)
+            if (status.timedOut) throw IllegalStateException("TCP and Telnet login succeeded, but the shell did not return a complete command response within 15 seconds. Partial output: ${status.output.takeLast(300)}")
             val activeNodeId = _state.value.activeNodeId
             val savedUptime = activeNodeId?.let { profiles.get(it).lastObservedUptimeSeconds }
             val currentUptime = parseUptimeSeconds(status.output)
@@ -206,7 +212,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     (previousUptimeSeconds == null && savedUptime != null && currentUptime < savedUptime)
                 )
             val config = active.execute("cfm get '.*'", 40_000)
-            if (config.exitCode != 0) throw IllegalStateException(config.output)
+            if (config.timedOut) throw IllegalStateException("Telnet shell is responsive, but cfm get timed out. Partial output: ${config.output.takeLast(500)}")
+            if (config.exitCode != 0) throw IllegalStateException("cfm get exited with ${config.exitCode}: ${config.output.takeLast(500)}")
             var parsedConfig = ConfigParser.parse(config.output)
             val nodeProfile = activeNodeId?.let(profiles::get)
             val recoveryResults = if (rebootDetected && nodeProfile != null && nodeProfile.templatesVerified) {
@@ -266,7 +273,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 showSecrets = false
             )
         } catch (e: Exception) {
-            _state.value = _state.value.copy(connected = false, error = "Cannot reach node on the local LAN: ${e.message}")
+            val endpoint = selectedNode?.let { "${it.name} (${it.host}:${it.port})" } ?: "selected node"
+            _state.value = _state.value.copy(connected = false, error = "Connection to $endpoint failed: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
