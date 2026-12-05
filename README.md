@@ -15,7 +15,7 @@ OpenTenda is an unofficial, open-source Android app for administering Tenda mesh
 - LAN TCP/23 discovery, manual main-node designation and 10-second `/proc/net/dev` interface/route/bridge monitoring.
 - Multi-node two-phase apply: preflight snapshots on every node, satellite-first staging, per-key read-back verification, commit/reload only after all nodes verify, and automatic best-effort rollback on any failure.
 - Single-node writes use the same verified transaction/rollback engine. Encrypted pre-change backups can be restored with another pre-restore snapshot.
-- Reboot-and-recover reconnects for up to three minutes, reloads configuration, replays explicitly saved volatile commands and verifies armed persistence checks.
+- Reboot-and-recover reconnects for up to three minutes while the app remains running, reloads configuration, replays explicitly saved volatile commands and verifies armed persistence checks. Background recovery after the Android process is force-stopped is not claimed.
 - Biometric/device-credential protected secret reveal and Android Keystore-backed encrypted backup/credential storage.
 - GitHub Actions debug APK build/test/lint and tag release workflow.
 
@@ -54,7 +54,7 @@ The CI workflow runs the same test, assemble and lint tasks and uploads the debu
 2. Add a node with its LAN IP, Telnet username and Telnet password.
 3. Select the node and wait for status/config loading.
 4. Open **Setup** and run **Detect syntax**. Inspect both `cfm` and `cfm --help` output before choosing command templates.
-5. The default set template is `cfm set {k} {v}`; the default commit command is `cfm commit`. These are hypotheses from the prototype, not guarantees. Change them if the device reports different syntax.
+5. The default set template is `cfm set {k} {v}`; the default commit command is `cfm commit`. These are hypotheses from the prototype, not guarantees. Verify the syntax and explicitly save the verified templates for each node in Setup. Configuration writes remain disabled until this is done.
 6. Make one low-risk change first. Review the diff, save, and confirm the per-key read-back result.
 7. Test reload commands individually. Candidate commands are displayed as unverified.
 8. Back up before risky changes. A full config backup may contain Wi-Fi, WAN, VPN and service passwords.
