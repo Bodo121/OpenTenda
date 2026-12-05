@@ -241,15 +241,15 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val before = active.execute("cfm get '.*'", 40_000)
                 check(before.exitCode == 0) { "Could not capture pre-change configuration" }
                 val beforeValues = ConfigParser.parse(before.output)
-                val nodeId = _state.value.activeNodeId ?: return@launch
+                val activeNodeId = _state.value.activeNodeId ?: return@launch
                 val backupId = backupDao.insert(BackupEntity(
-                    nodeId = nodeId,
+                    nodeId = activeNodeId,
                     encryptedConfig = BackupCipher.encrypt(before.output),
                     label = "Pre-change automatic backup"
                 ))
-                val profile = profiles.get(nodeId)
+                val profile = profiles.get(activeNodeId)
                 val adapter = object : ConfigNodeClient {
-                    override val nodeId = nodeId
+                    override val nodeId: Long = activeNodeId
                     override val isMain = false
                     override suspend fun readAll() = beforeValues
                     override suspend fun write(key: String, value: String): Boolean {
@@ -275,7 +275,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val result = MultiNodeTransactionCoordinator().apply(listOf(adapter), changes)
                 if (result.success) {
                     lastChangedForPersistence = changes
-                    profiles.save(nodeId, profile.copy(volatileKeys = profile.volatileKeys - changes.keys))
+                    profiles.save(activeNodeId, profile.copy(volatileKeys = profile.volatileKeys - changes.keys))
                     _state.value = _state.value.copy(
                         pending = emptyMap(),
                         lastBackupId = backupId,
@@ -479,10 +479,10 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun restoreLatestBackup() {
         viewModelScope.launch {
-            val nodeId = _state.value.activeNodeId ?: return@launch
+            val activeNodeId = _state.value.activeNodeId ?: return@launch
             val active = client ?: return@launch
             try {
-                val backup = backupDao.observeBackups(nodeId).first().firstOrNull()
+                val backup = backupDao.observeBackups(activeNodeId).first().firstOrNull()
                     ?: throw IllegalStateException("No backup exists for this node.")
                 val previous = ConfigParser.parse(BackupCipher.decrypt(backup.encryptedConfig))
                 val currentResult = active.execute("cfm get '.*'", 40_000)
