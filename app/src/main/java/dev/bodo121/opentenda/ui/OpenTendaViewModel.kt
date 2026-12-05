@@ -157,12 +157,15 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     throw IllegalStateException("Danger-tier keys are blocked in this initial single-node editor: ${riskKeys.joinToString()}")
                 }
                 val results = mutableListOf<String>()
+                val applied = linkedMapOf<String, String>()
                 for ((key, value) in expandedChanges) {
                     val command = setTemplate.replace("{k}", ConfigParser.shellQuote(key)).replace("{v}", ConfigParser.shellQuote(value))
                     val set = active.execute(command)
                     val read = active.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000)
                     val actual = ConfigParser.parse(read.output)[key] ?: read.output.trim()
-                    results += "${if (set.exitCode == 0 && actual == value) "OK" else "FAIL"} $key"
+                    val success = set.exitCode == 0 && actual == value
+                    results += "${if (success) "OK" else "FAIL"} $key"
+                    if (success) applied[key] = value
                 }
                 val commitResult = if (commit && commitTemplate.isNotBlank()) active.execute(commitTemplate) else null
                 val reloadResult = if (commit) reloadCommands.map { command ->
@@ -174,7 +177,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                         "reload $safe: exit ${result.exitCode}"
                     }
                 } else emptyList()
-                lastChangedForPersistence = expandedChanges
+                lastChangedForPersistence = applied
                 _state.value = _state.value.copy(
                     pending = emptyMap(),
                     lastBackupId = backupId,
