@@ -44,6 +44,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastChangedForPersistence: Map<String, String> = emptyMap()
     private var rebootExpectedValues: Map<String, String> = emptyMap()
     private var rebootExpectedNodeId: Long? = null
+    private var pendingMeshConfirmation: String? = null
+    private var meshConfirmed = false
     private val _state = MutableStateFlow(OpenTendaState())
     val state: StateFlow<OpenTendaState> = _state.asStateFlow()
 
@@ -116,6 +118,16 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         _state.value = _state.value.copy(diagnostics = if (diff.isBlank()) "No pending changes." else diff)
     }
 
+    fun confirmMeshOperation(typedText: String) {
+        val expected = pendingMeshConfirmation
+        if (expected != null && typedText == "APPLY MESH CHANGE") {
+            meshConfirmed = true
+            _state.value = _state.value.copy(diagnostics = "Mesh change confirmation recorded for keys: $expected. The app still refuses non-coordinated single-node writes.")
+        } else {
+            _state.value = _state.value.copy(error = "Mesh confirmation did not match.")
+        }
+    }
+
     fun saveChanges(commit: Boolean = true) {
         viewModelScope.launch {
             val active = client ?: return@launch
@@ -135,11 +147,12 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     encryptedConfig = BackupCipher.encrypt(full.output)
                 ))
                 val expandedChanges = schema.expandChanges(changes, ConfigParser.parse(full.output))
-                val dangerKeys = expandedChanges.keys.filter(schema::isDangerous)
-                if (dangerKeys.any { it.contains("mesh", true) || it == "mesh.id" }) {
-                    val typed = dangerKeys.joinToString(",")
-                    if (!changes.values.any { it == "APPLY MESH CHANGE: $typed" }) {
-                        throw IllegalStateException("Mesh identity/credential changes require a separate all-node typed confirmation. No values were written.")
+                val meshKeys = expandedChanges.keys.filter { it.contains("mesh", true) || it == "mesh.id" }
+                if (meshKeys.isNotEmpty()) {
+                    val required = meshKeys.sorted().joinToString(",")
+                    if (pendingMeshConfirmation != required || !meshConfirmed) {
+                        pendingMeshConfirmation = required
+                        throw IllegalStateException("Mesh keys require coordinated all-node application. Single-node write blocked.")
                     }
                 }
                 val results = mutableListOf<String>()
