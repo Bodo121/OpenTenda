@@ -33,7 +33,7 @@ class TelnetClientTest {
     @Test fun loginAndMarkerParsing() = runBlocking {
         val (server, worker) = server { socket ->
             val out = socket.getOutputStream()
-            out.write("login: ".toByteArray()); out.flush()
+            out.write("login as: ".toByteArray()); out.flush()
             assertEquals("admin", readTelnetLine(socket))
             out.write("Password: ".toByteArray()); out.flush()
             assertEquals("secret", readTelnetLine(socket))
