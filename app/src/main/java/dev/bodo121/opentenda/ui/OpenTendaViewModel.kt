@@ -168,7 +168,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     if (success) applied[key] = value
                 }
                 val commitResult = if (commit && commitTemplate.isNotBlank()) active.execute(commitTemplate) else null
-                val reloadResult = if (commit) reloadCommands.map { command ->
+                val failedWrite = results.any { it.startsWith("FAIL ") }
+                val reloadResult = if (commit && !failedWrite) reloadCommands.map { command ->
                     val safe = command.trim()
                     if (safe.isEmpty() || safe.contains('\n') || safe.contains('\r')) {
                         "reload skipped: invalid multi-line command"
