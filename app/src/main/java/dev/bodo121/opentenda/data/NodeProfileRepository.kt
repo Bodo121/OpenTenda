@@ -10,7 +10,8 @@ data class NodeCommandProfile(
     val reloadCommands: List<String> = emptyList(),
     val volatileKeys: Set<String> = emptySet(),
     val mainRoleMapping: Map<String, Boolean> = emptyMap(),
-    val templatesVerified: Boolean = false
+    val templatesVerified: Boolean = false,
+    val recoveryValues: Map<String, String> = emptyMap()
 )
 
 /** Stores only app-local operational preferences. No router secrets are written here. */
@@ -29,7 +30,10 @@ class NodeProfileRepository(context: Context) {
                 mainRoleMapping = obj.optJSONObject("mainRoleMapping")?.let { roles ->
                     roles.keys().asSequence().associateWith { roles.optBoolean(it) }
                 }.orEmpty(),
-                templatesVerified = obj.optBoolean("templatesVerified", false)
+                templatesVerified = obj.optBoolean("templatesVerified", false),
+                recoveryValues = obj.optJSONObject("recoveryValues")?.let { values ->
+                    values.keys().asSequence().associateWith { values.optString(it) }
+                }.orEmpty()
             )
         }.getOrDefault(NodeCommandProfile())
     }
@@ -44,6 +48,9 @@ class NodeProfileRepository(context: Context) {
         val roles = JSONObject()
         profile.mainRoleMapping.forEach { (role, isMain) -> roles.put(role, isMain) }
         obj.put("mainRoleMapping", roles)
+        val recovery = JSONObject()
+        profile.recoveryValues.forEach { (key, value) -> recovery.put(key, value) }
+        obj.put("recoveryValues", recovery)
         prefs.edit().putString("node_$nodeId", obj.toString()).apply()
     }
 
