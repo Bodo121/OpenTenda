@@ -105,8 +105,9 @@ private fun NodesScreen(state: OpenTendaState, vm: OpenTendaViewModel, add: () -
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = add) { Text("Add node") }
-            Button(onClick = vm::refresh) { Text("Scan status") }
-            Button(onClick = reboot, enabled = state.connected) { Text("Reboot") }
+            Button(onClick = vm::refresh) { Text("Refresh") }
+            Button(onClick = vm::scanNodes, enabled = !state.scanningNodes) { Text(if (state.scanningNodes) "Scanning…" else "Discover nodes") }
+            Button(onClick = reboot, enabled = state.connected) { Text("Reboot & recover") }
         }
         state.nodes.forEach { node ->
             Card(Modifier.fillMaxWidth()) {
@@ -115,12 +116,23 @@ private fun NodesScreen(state: OpenTendaState, vm: OpenTendaViewModel, add: () -
                     Text("${node.host}:${node.port}")
                     Text(if (state.connected && state.activeNodeId == node.id) "ONLINE" else "OFFLINE / NOT SELECTED",
                         color = if (state.connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                    Text(if (node.isMainOverride == true) "MAIN (manual override)" else "UNKNOWN — role mapping is unconfirmed")
-                    TextButton(onClick = { vm.selectNode(node.id) }) { Text("Connect / Select") }
+                    Text(if (node.isMainOverride == true) "MAIN (manual override)" else "Satellite / role not confirmed")
+                    Row {
+                        TextButton(onClick = { vm.selectNode(node.id) }) { Text("Connect / Select") }
+                        TextButton(onClick = { vm.markMainNode(node.id) }, enabled = node.isMainOverride != true) { Text("Set main") }
+                    }
                 }
             }
         }
         if (state.nodes.isEmpty()) Text("No nodes yet. Add a router IP and Telnet credentials to begin.")
+        if (state.discoveredNodes.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Discovered Telnet devices", style = MaterialTheme.typography.titleMedium)
+                    state.discoveredNodes.forEach { Text("${it.host}:23 — add credentials manually") }
+                }
+            }
+        }
         state.status?.let { Card { Text(it, Modifier.padding(12.dp)) } }
         state.monitorOutput?.let { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
             Text("Live interface & network monitor", style = MaterialTheme.typography.titleMedium)
