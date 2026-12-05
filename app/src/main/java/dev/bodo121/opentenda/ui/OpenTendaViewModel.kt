@@ -43,6 +43,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     private var reloadCommands = emptyList<String>()
     private var lastChangedForPersistence: Map<String, String> = emptyMap()
     private var rebootExpectedValues: Map<String, String> = emptyMap()
+    private var previousUptimeSeconds: Long? = null
     private var rebootExpectedNodeId: Long? = null
     private var pendingMeshConfirmation: String? = null
     private var meshConfirmed = false
@@ -86,12 +87,35 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val active = client ?: return@launch
             try {
                 val status = active.execute("uptime; free | grep Mem", 15_000)
+                val uptime = Regex("up\\s+(?:(\\d+) days?,\\s*)?(?:(\\d+):(\\d+)|(?:(\\d+) min))")
+                    .find(status.output)
+                val currentUptime = uptime?.let { m ->
+                    (m.groupValues[1].toLongOrNull() ?: 0L) * 86400 +
+                        (m.groupValues[2].toLongOrNull() ?: 0L) * 3600 +
+                        (m.groupValues[3].toLongOrNull() ?: 0L) * 60 +
+                        (m.groupValues[4].toLongOrNull() ?: 0L) * 60
+                }
+                val rebootDetected = currentUptime != null && previousUptimeSeconds != null && currentUptime < previousUptimeSeconds!!
+                if (currentUptime != null) previousUptimeSeconds = currentUptime
                 val config = active.execute("cfm get '.*'", 40_000)
                 if (config.exitCode != 0) throw IllegalStateException(config.output)
+                val parsedConfig = ConfigParser.parse(config.output)
+                val activeNodeId = _state.value.activeNodeId
+                val bootProfile = activeNodeId?.let(profiles::get)
+                val replay = if (rebootDetected && bootProfile != null) bootProfile.volatileKeys else emptySet()
+                if (replay.isNotEmpty()) {
+                    replay.forEach { key ->
+                        val profileEntry = parsedConfig[key]
+                        if (profileEntry != null) {
+                            // Volatile profile replay is conservative: key/value must be explicitly present in persisted app profile.
+                            // This version records volatile keys only; it does not guess values from current router state.
+                        }
+                    }
+                }
                 _state.value = _state.value.copy(
                     connected = true,
-                    config = ConfigParser.parse(config.output),
-                    status = status.output,
+                    config = parsedConfig,
+                    status = status.output + if (rebootDetected && replay.isNotEmpty()) "\\nRouter reboot detected; ${replay.size} volatile key(s) need profile values." else "",
                     error = null,
                     showSecrets = false
                 )
