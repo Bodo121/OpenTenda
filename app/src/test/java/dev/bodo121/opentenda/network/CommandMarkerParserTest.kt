@@ -7,7 +7,7 @@ class CommandMarkerParserTest {
     @Test fun exactMarkerLinesAreExtracted() {
         val token = "abc123"
         val output = "shell echo text\nS$token\nresult\nE${token}0\n# "
-        val parsed = ShellMarkerParser.parse(output, "S$token", "E$token")
+        val parsed = requireNotNull(ShellMarkerParser.parse(output, "S$token", "E$token"))
         assertEquals(0, parsed.exitCode)
         assertEquals("result", parsed.output)
         assertFalse(parsed.timedOut)
