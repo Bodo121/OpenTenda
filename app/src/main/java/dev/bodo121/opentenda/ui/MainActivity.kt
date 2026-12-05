@@ -1,7 +1,7 @@
 package dev.bodo121.opentenda.ui
 
-import android.os.Bundle
 import androidx.activity.ComponentActivity
+import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,16 +33,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.bodo121.opentenda.data.ConfigParser
 import dev.bodo121.opentenda.data.InferredType
 import dev.bodo121.opentenda.ui.theme.OpenTendaTheme
-import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { OpenTendaTheme { OpenTendaApp() } }
+        setContent { OpenTendaTheme { OpenTendaApp(this) } }
     }
 }
 
@@ -52,7 +52,7 @@ private enum class Screen(val label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OpenTendaApp(vm: OpenTendaViewModel = viewModel()) {
+private fun OpenTendaApp(activity: FragmentActivity, vm: OpenTendaViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     var screen by remember { mutableStateOf(Screen.Nodes) }
     var showAdd by remember { mutableStateOf(false) }
@@ -76,8 +76,8 @@ private fun OpenTendaApp(vm: OpenTendaViewModel = viewModel()) {
             }
             when (screen) {
                 Screen.Nodes -> NodesScreen(state, vm, { showAdd = true }, { showReboot = true })
-                Screen.Settings -> SettingsScreen(state, vm)
-                Screen.Passwords -> PasswordsScreen(state, vm)
+                Screen.Settings -> SettingsScreen(state, vm, activity)
+                Screen.Passwords -> PasswordsScreen(state, vm, activity)
                 Screen.Console -> ConsoleScreen(state, vm)
                 Screen.Tools -> ToolsScreen(state, vm)
                 Screen.Setup -> SetupScreen(state, vm)
@@ -111,7 +111,7 @@ private fun NodesScreen(state: OpenTendaState, vm: OpenTendaViewModel, add: () -
                     Text("${node.host}:${node.port}")
                     Text(if (state.connected && state.activeNodeId == node.id) "ONLINE" else "OFFLINE / NOT SELECTED",
                         color = if (state.connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                    Text(if (node.isMainOverride == true) "MAIN (manual override)" else "UNKNOWN / NODE — confirm after comparison")
+                    Text(if (node.isMainOverride == true) "MAIN (manual override)" else "UNKNOWN — role mapping is unconfirmed")
                     TextButton(onClick = { vm.selectNode(node.id) }) { Text("Connect / Select") }
                 }
             }
@@ -142,7 +142,7 @@ private fun AddNodeDialog(onDismiss: () -> Unit, onSave: (String, String, String
 }
 
 @Composable
-private fun SettingsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
+private fun SettingsScreen(state: OpenTendaState, vm: OpenTendaViewModel, activity: FragmentActivity) {
     var filter by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), label = { Text("Filter all live keys") })
@@ -154,10 +154,15 @@ private fun SettingsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
         LazyColumn {
             items(state.config.entries.filter { it.key.contains(filter, true) }.sortedBy { it.key }) { (key, value) ->
                 val secret = ConfigParser.secretKeys(mapOf(key to value)).isNotEmpty()
-                if (state.showSecrets || !secret) {
+                if (secret && !state.showSecrets) {
+                    SettingRow(key, "••••••••", "••••••••", { })
+                } else {
                     SettingRow(key, value, state.pending[key] ?: value, { vm.setPending(key, it) })
-                } else SettingRow(key, "••••••••", "••••••••", { vm.requestSecretReveal() })
+                }
             }
+        }
+        if (state.config.keys.any { ConfigParser.secretKeys(mapOf(it to "" )).isNotEmpty() } && !state.showSecrets) {
+            TextButton(onClick = { vm.requestSecretReveal(activity) }) { Text("Authenticate to reveal credentials") }
         }
     }
 }
@@ -184,11 +189,14 @@ private fun SettingRow(key: String, original: String, edited: String, onChange: 
 }
 
 @Composable
-private fun PasswordsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
+private fun PasswordsScreen(state: OpenTendaState, vm: OpenTendaViewModel, activity: FragmentActivity) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Passwords & accounts", style = MaterialTheme.typography.titleLarge)
-        Text("Credentials are masked by default. Revealing them should require device authentication; backups also contain secrets.")
-        Button(onClick = vm::requestSecretReveal) { Text(if (state.showSecrets) "Mask secrets" else "Authenticate to reveal") }
+        Text("Credentials are masked by default. Local backups also contain sensitive settings.")
+        Row {
+            Button(onClick = { vm.requestSecretReveal(activity) }, enabled = !state.showSecrets) { Text("Authenticate to reveal") }
+            TextButton(onClick = vm::maskSecrets, enabled = state.showSecrets) { Text("Mask") }
+        }
         val keys = state.config.keys.filter { ConfigParser.secretKeys(mapOf(it to "" )).isNotEmpty() }.sorted()
         LazyColumn {
             items(keys) { key ->
