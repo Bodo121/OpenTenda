@@ -64,6 +64,9 @@ interface NodeDao {
 
     @Query("DELETE FROM nodes WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("UPDATE nodes SET isMainOverride = CASE WHEN id = :id THEN 1 ELSE 0 END")
+    suspend fun setMainNode(id: Long)
 }
 
 @Dao
