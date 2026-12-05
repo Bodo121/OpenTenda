@@ -30,12 +30,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Generate Gradle wrapper
-        run: gradle wrapper --gradle-version 8.9
-      - name: Make wrapper executable
-        run: chmod +x ./gradlew
       - name: Run tests, assemble debug APK and lint
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug
+        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug lintDebug
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opentenda-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -59,10 +62,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Generate Gradle wrapper
-        run: gradle wrapper --gradle-version 8.9
-      - name: Make wrapper executable
-        run: chmod +x ./gradlew
       - name: Decode signing key (optional)
         id: signing
         env:
@@ -76,9 +75,6 @@ jobs:
             {
               echo "enabled=true"
               echo "storeFile=$RUNNER_TEMP/opentenda-release.jks"
-              echo "storePassword=$KEYSTORE_PASSWORD"
-              echo "keyAlias=$KEY_ALIAS"
-              echo "keyPassword=$KEY_PASSWORD"
             } >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -93,9 +89,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ "$SIGNING_ENABLED" = "true" ]; then
-            ./gradlew --no-daemon assembleRelease               -Pandroid.injected.signing.store.file="$STORE_FILE"               -Pandroid.injected.signing.store.password="$STORE_PASSWORD"               -Pandroid.injected.signing.key.alias="$KEY_ALIAS"               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            gradle --no-daemon --stacktrace assembleRelease               -Pandroid.injected.signing.store.file="$STORE_FILE"               -Pandroid.injected.signing.store.password="$STORE_PASSWORD"               -Pandroid.injected.signing.key.alias="$KEY_ALIAS"               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           else
-            ./gradlew --no-daemon assembleRelease
+            gradle --no-daemon --stacktrace assembleRelease
           fi
       - name: Upload release APK
         uses: actions/upload-artifact@v4
