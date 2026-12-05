@@ -46,7 +46,7 @@ class TelnetClient(
         require(command.length <= 8_000) { "Command is too long" }
 
         var last: Throwable? = null
-        repeat(2) { attempt ->
+        for (attempt in 0..1) {
             try {
                 ensureConnected()
                 drain(80)
@@ -57,6 +57,9 @@ class TelnetClient(
                 output!!.write(wrapped.toByteArray(Charsets.UTF_8))
                 output!!.flush()
                 return@withLock readCommand(start, endPrefix, timeoutMs)
+            } catch (e: TelnetAuthenticationException) {
+                closeSocket()
+                throw e
             } catch (e: Throwable) {
                 last = e
                 closeSocket()
