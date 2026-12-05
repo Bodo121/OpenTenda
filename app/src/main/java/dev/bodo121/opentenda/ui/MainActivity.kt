@@ -237,6 +237,13 @@ private fun ToolsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
         Button(onClick = { vm.runCommand("free") }) { Text("Memory") }
         Button(onClick = { vm.runCommand("dmesg") }) { Text("Kernel log") }
         Button(onClick = vm::findApplyCommands) { Text("Find apply command strings") }
+        var bootLabel by remember { mutableStateOf("Volatile tweak") }
+        var bootCommand by remember { mutableStateOf("") }
+        var undoCommand by remember { mutableStateOf("") }
+        OutlinedTextField(bootLabel, { bootLabel = it }, Modifier.fillMaxWidth(), label = { Text("Boot profile label") })
+        OutlinedTextField(bootCommand, { bootCommand = it }, Modifier.fillMaxWidth(), label = { Text("Apply command") })
+        OutlinedTextField(undoCommand, { undoCommand = it }, Modifier.fillMaxWidth(), label = { Text("Undo command") })
+        Button(onClick = { vm.saveBootProfile(bootCommand, undoCommand, bootLabel); bootCommand = ""; undoCommand = "" }) { Text("Save volatile boot command") }
         state.diagnostics?.let { Text(it) }
         Text("Experimental boot hooks are unverified. Never write directly to /dev/mtd* or run firmware tools.")
     }
