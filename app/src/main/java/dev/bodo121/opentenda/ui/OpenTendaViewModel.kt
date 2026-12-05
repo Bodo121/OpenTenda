@@ -122,6 +122,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             commitTemplate = profile.commitTemplate
             reloadCommands = profile.reloadCommands
             lastChangedForPersistence = emptyMap()
+            previousUptimeSeconds = null
             client = TelnetClient(node.host, node.port, node.username, vault.get(id).orEmpty())
             _state.value = _state.value.copy(activeNodeId = id, connected = false, config = emptyMap(), pending = emptyMap(), error = null, showSecrets = false, bootProfile = bootProfiles.get(id))
             startMonitoring()
@@ -490,6 +491,11 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val currentResult = active.execute("cfm get '.*'", 40_000)
                 check(currentResult.exitCode == 0) { "Could not read current configuration." }
                 val current = ConfigParser.parse(currentResult.output)
+                backupDao.insert(BackupEntity(
+                    nodeId = activeNodeId,
+                    encryptedConfig = BackupCipher.encrypt(currentResult.output),
+                    label = "Pre-restore automatic backup"
+                ))
                 val skip = Regex("current_power|stamp|serial|ifname|\\.ssidnum|\\.ssid_max", RegexOption.IGNORE_CASE)
                 val restore = previous.filter { (key, value) ->
                     key in current && current[key] != value && !skip.containsMatchIn(key) &&
@@ -642,6 +648,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 status = "Router recovered automatically.\n" + replay.joinToString("\n"),
                 error = null
             )
+            previousUptimeSeconds = null
             if (rebootExpectedNodeId == nodeId && rebootExpectedValues.isNotEmpty()) verifyPersistenceAfterReconnect()
             startMonitoring()
         }
