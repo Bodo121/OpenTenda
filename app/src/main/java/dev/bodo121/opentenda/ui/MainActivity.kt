@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.bodo121.opentenda.data.ConfigParser
-import dev.bodo121.opentenda.data.InferredType
 import dev.bodo121.opentenda.ui.theme.OpenTendaTheme
 
 class MainActivity : FragmentActivity() {
@@ -200,7 +199,7 @@ private fun SettingRow(key: String, original: String, edited: String, meta: dev.
         meta.help?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (meta.maybeInactive) Text("This key prefix may be inactive on this firmware.", color = MaterialTheme.colorScheme.tertiary)
         when {
-            meta.type.equals("toggle", true) || ConfigParser.inferType(original) == InferredType.TOGGLE -> {
+            meta.type.equals("toggle", true) -> {
                 val choices = original == "on" || original == "off"
                 Row {
                     Text(edited)
