@@ -147,7 +147,6 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     (m.groupValues[4].toLongOrNull() ?: 0L) * 60
             }
             val rebootDetected = currentUptime != null && previousUptimeSeconds != null && currentUptime < previousUptimeSeconds!!
-            if (currentUptime != null) previousUptimeSeconds = currentUptime
             val config = active.execute("cfm get '.*'", 40_000)
             if (config.exitCode != 0) throw IllegalStateException(config.output)
             val parsedConfig = ConfigParser.parse(config.output)
@@ -167,6 +166,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val formattedInterfaces = interfaceRows.joinToString("\n") { row ->
                 "${row.name}: RX ${InterfaceMonitorParser.formatBytes(row.rxBytes)} (${row.rxPackets} packets, ${row.rxErrors} errors) | TX ${InterfaceMonitorParser.formatBytes(row.txBytes)} (${row.txPackets} packets, ${row.txErrors} errors)"
             }
+            if (currentUptime != null) previousUptimeSeconds = currentUptime
             _state.value = _state.value.copy(
                 connected = true,
                 config = parsedConfig,
