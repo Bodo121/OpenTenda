@@ -90,7 +90,10 @@ class TelnetClient(
         var sentPassword = false
 
         while (System.nanoTime() < deadline) {
-            val chunk = readAvailable(500)
+            val remainingNanos = deadline - System.nanoTime()
+            if (remainingNanos <= 0) break
+            val waitMs = ((remainingNanos + 999_999L) / 1_000_000L).coerceIn(1L, 500L).toInt()
+            val chunk = readAvailable(waitMs)
             if (chunk.isNotEmpty()) transcript.append(chunk.toString(Charsets.UTF_8).replace("\r", ""))
 
             // Routers may include ANSI colour codes or a hostname in their prompt.
@@ -138,7 +141,10 @@ class TelnetClient(
             val data = StringBuilder()
             val deadline = System.nanoTime() + timeoutMs * 1_000_000
             while (System.nanoTime() < deadline) {
-                val chunk = readAvailable(700)
+                val remainingNanos = deadline - System.nanoTime()
+                if (remainingNanos <= 0) break
+                val waitMs = ((remainingNanos + 999_999L) / 1_000_000L).coerceIn(1L, 700L).toInt()
+                val chunk = readAvailable(waitMs)
                 if (chunk.isNotEmpty()) data.append(chunk.toString(Charsets.UTF_8).replace("\r", ""))
                 val parsed = ShellMarkerParser.parse(data.toString(), start, endPrefix)
                 if (parsed != null) return@withContext CommandResult(parsed.exitCode, parsed.output)
