@@ -191,64 +191,74 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.value = _state.value.copy(error = "Rejected invalid keys/values: ${invalid.joinToString()}")
                 return@launch
             }
+            if (changes.keys.any { it.contains("mesh", true) || it == "sys.role" || it == "sys.mode" }) {
+                _state.value = _state.value.copy(error = "Mesh identity and system-role changes require the all-node workflow; sys.role/sys.mode remain read-only.")
+                return@launch
+            }
+            val danger = changes.keys.filter(schema::isDangerous)
+            if (danger.isNotEmpty()) {
+                _state.value = _state.value.copy(error = "Danger-tier keys are blocked in single-node mode: ${danger.joinToString()}")
+                return@launch
+            }
             try {
-                val full = active.execute("cfm get '.*'", 40_000)
-                if (full.exitCode != 0) throw IllegalStateException("Backup read failed")
+                val before = active.execute("cfm get '.*'", 40_000)
+                check(before.exitCode == 0) { "Could not capture pre-change configuration" }
+                val beforeValues = ConfigParser.parse(before.output)
                 val nodeId = _state.value.activeNodeId ?: return@launch
                 val backupId = backupDao.insert(BackupEntity(
                     nodeId = nodeId,
-                    encryptedConfig = BackupCipher.encrypt(full.output)
+                    encryptedConfig = BackupCipher.encrypt(before.output),
+                    label = "Pre-change automatic backup"
                 ))
-                val expandedChanges = schema.expandChanges(changes, ConfigParser.parse(full.output))
-                val meshKeys = expandedChanges.keys.filter { it.contains("mesh", true) || it == "mesh.id" }
-                if (meshKeys.isNotEmpty()) {
-                    throw IllegalStateException("Mesh keys require coordinated all-node application. This single-node screen will not write mesh credentials.")
-                }
-                val riskKeys = expandedChanges.keys.filter { schema.isDangerous(it) }
-                if (riskKeys.isNotEmpty()) {
-                    throw IllegalStateException("Danger-tier keys are blocked in this initial single-node editor: ${riskKeys.joinToString()}")
-                }
-                val results = mutableListOf<String>()
-                val applied = linkedMapOf<String, String>()
-                for ((key, value) in expandedChanges) {
-                    val command = setTemplate.replace("{k}", ConfigParser.shellQuote(key)).replace("{v}", ConfigParser.shellQuote(value))
-                    val set = active.execute(command)
-                    val read = active.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000)
-                    val actual = ConfigParser.parse(read.output)[key] ?: read.output.trim()
-                    val success = set.exitCode == 0 && actual == value
-                    results += "${if (success) "OK" else "FAIL"} $key"
-                    if (success) applied[key] = value
-                }
-                val commitResult = if (commit && commitTemplate.isNotBlank()) active.execute(commitTemplate) else null
-                val failedWrite = results.any { it.startsWith("FAIL ") }
-                val reloadResult = if (commit && !failedWrite) reloadCommands.map { command ->
-                    val safe = command.trim()
-                    if (safe.isEmpty() || safe.contains('\n') || safe.contains('\r')) {
-                        "reload skipped: invalid multi-line command"
-                    } else {
-                        val result = active.execute(safe, 40_000)
-                        "reload $safe: exit ${result.exitCode}"
+                val profile = profiles.get(nodeId)
+                val adapter = object : ConfigNodeClient {
+                    override val nodeId = nodeId
+                    override val isMain = false
+                    override suspend fun readAll() = beforeValues
+                    override suspend fun write(key: String, value: String): Boolean {
+                        val command = profile.setTemplate.replace("{k}", ConfigParser.shellQuote(key))
+                            .replace("{v}", ConfigParser.shellQuote(value))
+                        return active.execute(command, 20_000).exitCode == 0
                     }
-                } else emptyList()
-                lastChangedForPersistence = applied
-                profiles.save(nodeId, profiles.get(nodeId).copy(volatileKeys = profiles.get(nodeId).volatileKeys - applied.keys))
-                _state.value = _state.value.copy(
-                    pending = emptyMap(),
-                    lastBackupId = backupId,
-                    diagnostics = results.joinToString("\n") + (commitResult?.let { "\nCommit exit ${it.exitCode}: ${it.output}" } ?: "") +
-                        reloadResult.joinToString("\n", prefix = if (reloadResult.isEmpty()) "" else "\n")
-                )
+                    override suspend fun readKey(key: String): String? {
+                        val result = active.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000)
+                        return ConfigParser.parse(result.output)[key] ?: result.output.trim().takeIf { it.isNotEmpty() && '=' !in it }
+                    }
+                    override suspend fun commit(): Boolean =
+                        !commit || profile.commitTemplate.isBlank() || active.execute(profile.commitTemplate, 30_000).exitCode == 0
+                    override suspend fun reload(): Boolean {
+                        if (!commit) return true
+                        for (command in profile.reloadCommands) {
+                            if (command.contains('\n') || command.contains('\r')) return false
+                            if (active.execute(command, 40_000).exitCode != 0) return false
+                        }
+                        return true
+                    }
+                }
+                val result = MultiNodeTransactionCoordinator().apply(listOf(adapter), changes)
+                if (result.success) {
+                    lastChangedForPersistence = changes
+                    profiles.save(nodeId, profile.copy(volatileKeys = profile.volatileKeys - changes.keys))
+                    _state.value = _state.value.copy(
+                        pending = emptyMap(),
+                        lastBackupId = backupId,
+                        transactionReport = result.message,
+                        diagnostics = "Every key was read-back verified. Automatic pre-change backup #$backupId saved."
+                    )
+                } else {
+                    _state.value = _state.value.copy(
+                        lastBackupId = backupId,
+                        transactionReport = result.message + "\\n" + result.results.joinToString("\\n") { it.detail },
+                        error = if (result.rollbackComplete) "Write failed; original configuration was restored." else "Write failed and rollback was incomplete. Inspect router immediately."
+                    )
+                }
                 refresh()
             } catch (e: Exception) {
-                _state.value = _state.value.copy(error = "Save failed: ${e.message}")
+                _state.value = _state.value.copy(error = "Save failed before completion: ${e.message}")
             }
         }
     }
 
-    /**
-     * Must be called with the Activity from the screen. No software-only bypass is
-     * provided; if system authentication is unavailable, secrets stay masked.
-     */
     fun applyChangesToAllNodes() {
         viewModelScope.launch {
             val changes = _state.value.pending
