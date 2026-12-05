@@ -131,8 +131,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             _state.value = _state.value.copy(
                 connected = true,
                 config = parsedConfig,
-                status = status.output + if (rebootDetected) "\nRouter reboot detected." else "" +
-                    replayResults.joinToString("\n", prefix = if (replayResults.isEmpty()) "" else "\nBoot profile replay:\n"),
+                status = status.output + (if (rebootDetected) "\nRouter reboot detected." else "") +\n                    replayResults.joinToString("\n", prefix = if (replayResults.isEmpty()) "" else "\nBoot profile replay:\n"),
                 monitorOutput = formattedInterfaces + "\n\n" + monitor.output.substringAfter("__ROUTES__").take(5_000),
                 bootProfile = activeNodeId?.let(bootProfiles::get) ?: emptyList(),
                 error = null,
@@ -153,7 +152,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun setPending(key: String, value: String) {
+    fun metadataFor(key: String, value: String): KeyMetadata = schema.metadata(key, value)\n\n    fun setPending(key: String, value: String) {
         val pending = _state.value.pending.toMutableMap()
         if (_state.value.config[key] == value) pending.remove(key) else pending[key] = value
         _state.value = _state.value.copy(pending = pending)
