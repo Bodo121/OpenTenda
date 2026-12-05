@@ -1,13 +1,20 @@
 package dev.bodo121.opentenda.data
 
 import android.content.Context
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import org.json.JSONArray
 import org.json.JSONObject
 
 data class VolatileCommand(val command: String, val undoCommand: String, val label: String)
 
 class BootProfileRepository(context: Context) {
-    private val prefs = context.getSharedPreferences("volatile_boot_profiles", Context.MODE_PRIVATE)
+    private val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+    private val prefs = EncryptedSharedPreferences.create(
+        context, "volatile_boot_profiles", masterKey,
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
 
     fun get(nodeId: Long): List<VolatileCommand> {
         val raw = prefs.getString("node_$nodeId", null) ?: return emptyList()
