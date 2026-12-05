@@ -477,6 +477,57 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun restoreLatestBackup() {
+        viewModelScope.launch {
+            val nodeId = _state.value.activeNodeId ?: return@launch
+            val active = client ?: return@launch
+            try {
+                val backup = backupDao.observeBackups(nodeId).first().firstOrNull()
+                    ?: throw IllegalStateException("No backup exists for this node.")
+                val previous = ConfigParser.parse(BackupCipher.decrypt(backup.encryptedConfig))
+                val currentResult = active.execute("cfm get '.*'", 40_000)
+                check(currentResult.exitCode == 0) { "Could not read current configuration." }
+                val current = ConfigParser.parse(currentResult.output)
+                val skip = Regex("current_power|stamp|serial|ifname|\\.ssidnum|\\.ssid_max", RegexOption.IGNORE_CASE)
+                val restore = previous.filter { (key, value) ->
+                    key in current && current[key] != value && !skip.containsMatchIn(key) &&
+                        !key.contains("mesh", true) && key != "sys.role" && key != "sys.mode" &&
+                        !schema.isDangerous(key)
+                }
+                check(restore.isNotEmpty()) { "No safe, differing keys were found in the latest backup." }
+                val profile = profiles.get(nodeId)
+                val adapter = object : ConfigNodeClient {
+                    override val nodeId = nodeId
+                    override val isMain = false
+                    override suspend fun readAll() = current
+                    override suspend fun write(key: String, value: String): Boolean {
+                        val command = profile.setTemplate.replace("{k}", ConfigParser.shellQuote(key))
+                            .replace("{v}", ConfigParser.shellQuote(value))
+                        return active.execute(command, 20_000).exitCode == 0
+                    }
+                    override suspend fun readKey(key: String): String? {
+                        val result = active.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000)
+                        return ConfigParser.parse(result.output)[key] ?: result.output.trim().takeIf { it.isNotEmpty() && '=' !in it }
+                    }
+                    override suspend fun commit() = profile.commitTemplate.isBlank() ||
+                        active.execute(profile.commitTemplate, 30_000).exitCode == 0
+                    override suspend fun reload(): Boolean {
+                        for (command in profile.reloadCommands) if (active.execute(command, 40_000).exitCode != 0) return false
+                        return true
+                    }
+                }
+                val result = MultiNodeTransactionCoordinator().apply(listOf(adapter), restore)
+                _state.value = _state.value.copy(
+                    transactionReport = "Restore from backup #" + backup.id + ": " + result.message,
+                    error = if (result.success) null else if (result.rollbackComplete) "Restore failed; pre-restore configuration was recovered." else "Restore and automatic rollback both need inspection."
+                )
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(error = "Restore failed: ${e.message}")
+            }
+        }
+    }
+
     fun saveBootProfile(command: String, undoCommand: String, label: String) {
         val nodeId = _state.value.activeNodeId
         if (nodeId == null || command.isBlank() || undoCommand.isBlank()) {
@@ -598,10 +649,10 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
 
 /** AES-GCM encrypts backup contents locally; backup blobs are never logged. */
 private object BackupCipher {
-    fun encrypt(clearText: String): String {
+    private fun key(): javax.crypto.SecretKey {
         val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val alias = "opentenda_backup_key"
-        val key = if (keyStore.containsAlias(alias)) keyStore.getKey(alias, null) as javax.crypto.SecretKey
+        return if (keyStore.containsAlias(alias)) keyStore.getKey(alias, null) as javax.crypto.SecretKey
         else {
             val generator = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             generator.init(android.security.keystore.KeyGenParameterSpec.Builder(
@@ -611,9 +662,21 @@ private object BackupCipher {
                 .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).build())
             generator.generateKey()
         }
+    }
+
+    fun encrypt(clearText: String): String {
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key())
         val data = cipher.iv + cipher.doFinal(clearText.toByteArray(Charsets.UTF_8))
         return android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP)
+    }
+
+    fun decrypt(encoded: String): String {
+        val data = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+        require(data.size > 12) { "Backup payload is invalid" }
+        val iv = data.copyOfRange(0, 12)
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key(), javax.crypto.spec.GCMParameterSpec(128, iv))
+        return cipher.doFinal(data.copyOfRange(12, data.size)).toString(Charsets.UTF_8)
     }
 }
