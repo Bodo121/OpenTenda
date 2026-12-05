@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [main]
+    branches: [main, implement/opentenda-android]
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -55,10 +55,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Generate Gradle wrapper
-        run: gradle wrapper --gradle-version 8.9
-      - name: Make wrapper executable
-        run: chmod +x ./gradlew
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
       - name: Make wrapper executable
