@@ -232,10 +232,35 @@ private fun SettingRow(key: String, original: String, edited: String, meta: dev.
                     label = { Text("Value" + (meta.minimum?.let { " · min " + it } ?: "") + (meta.maximum?.let { " · max " + it } ?: "")) }
                 )
             }
+            meta.type.equals("structured", true) || original.contains(';') || original.contains('\t') ->
+                StructuredValueEditor(edited, onChange)
             else -> OutlinedTextField(value = edited, onValueChange = onChange, modifier = Modifier.fillMaxWidth(),
-                singleLine = meta.type != "structured", label = { Text(if (meta.type == "structured") "Structured value (raw)" else "Value") })
+                singleLine = true, label = { Text("Value") })
         }
         Divider()
+    }
+}
+
+@Composable
+private fun StructuredValueEditor(raw: String, onChange: (String) -> Unit) {
+    val delimiter = if (raw.contains(';')) ";" else "\t"
+    var fields by remember(raw, delimiter) { mutableStateOf(raw.split(delimiter).toMutableList()) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Structured fields — original separators are preserved", style = MaterialTheme.typography.labelSmall)
+        fields.forEachIndexed { index, field ->
+            OutlinedTextField(
+                value = field,
+                onValueChange = { updated ->
+                    val next = fields.toMutableList()
+                    next[index] = updated
+                    fields = next
+                    onChange(next.joinToString(delimiter))
+                },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Field " + (index + 1)) }
+            )
+        }
     }
 }
 
