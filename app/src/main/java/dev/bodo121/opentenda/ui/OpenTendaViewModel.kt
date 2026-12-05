@@ -179,6 +179,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 } else emptyList()
                 lastChangedForPersistence = applied
+                profiles.save(nodeId, profiles.get(nodeId).copy(volatileKeys = profiles.get(nodeId).volatileKeys - applied.keys))
                 _state.value = _state.value.copy(
                     pending = emptyMap(),
                     lastBackupId = backupId,
