@@ -102,16 +102,11 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val parsedConfig = ConfigParser.parse(config.output)
                 val activeNodeId = _state.value.activeNodeId
                 val bootProfile = activeNodeId?.let(profiles::get)
-                val replay = if (rebootDetected && bootProfile != null) bootProfile.volatileKeys else emptySet()
-                if (replay.isNotEmpty()) {
-                    replay.forEach { key ->
-                        val profileEntry = parsedConfig[key]
-                        if (profileEntry != null) {
-                            // Volatile profile replay is conservative: key/value must be explicitly present in persisted app profile.
-                            // This version records volatile keys only; it does not guess values from current router state.
-                        }
-                    }
-                }
+                val rebootCommands = if (rebootDetected && activeNodeId != null) bootProfiles.get(activeNodeId) else emptyList()
+                val replayResults = if (rebootCommands.isNotEmpty()) rebootCommands.map { item ->
+                    val applied = active.execute(item.command, 20_000)
+                    "${item.label}: exit ${applied.exitCode}"
+                } else emptyList()
                 _state.value = _state.value.copy(
                     connected = true,
                     config = parsedConfig,
