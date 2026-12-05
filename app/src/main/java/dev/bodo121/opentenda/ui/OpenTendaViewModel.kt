@@ -313,6 +313,30 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun saveBootProfile(command: String, undoCommand: String, label: String) {
+        val nodeId = _state.value.activeNodeId
+        if (nodeId == null || command.isBlank() || undoCommand.isBlank()) {
+            _state.value = _state.value.copy(error = "Select a node and provide both apply and undo commands.")
+            return
+        }
+        if (listOf(command, undoCommand).any { it.contains('\n') || it.contains('\r') || it.length > 2000 }) {
+            _state.value = _state.value.copy(error = "Boot profile commands must be single-line and under 2000 characters.")
+            return
+        }
+        bootProfiles.add(nodeId, VolatileCommand(command, undoCommand, label.ifBlank { command }))
+        _state.value = _state.value.copy(diagnostics = "Volatile boot command saved locally for this node.")
+    }
+
+    fun runBootProfileUndo(index: Int) {
+        viewModelScope.launch {
+            val nodeId = _state.value.activeNodeId ?: return@launch
+            val item = bootProfiles.get(nodeId).getOrNull(index) ?: return@launch
+            runCatching { client?.execute(item.undoCommand, 20_000) }
+            bootProfiles.remove(nodeId, index)
+            _state.value = _state.value.copy(diagnostics = "Undo command sent and boot profile entry removed.")
+        }
+    }
+
     fun testPersistence() {
         if (lastChangedForPersistence.isEmpty()) {
             _state.value = _state.value.copy(error = "Save at least one key before starting a persistence test.")
