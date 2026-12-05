@@ -50,5 +50,7 @@ class NodeProfileRepository(context: Context) {
     }
 }
 
-private fun JSONArray?.toStringList(): List<String> =
-    if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it, null) }
+private fun JSONArray?.toStringList(): List<String> {
+    if (this == null) return emptyList()
+    return (0 until length()).map { optString(it) }.filter { it.isNotBlank() }
+}
