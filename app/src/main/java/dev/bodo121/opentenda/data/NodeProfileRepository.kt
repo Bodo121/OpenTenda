@@ -1,6 +1,8 @@
 package dev.bodo121.opentenda.data
 
 import android.content.Context
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,7 +19,12 @@ data class NodeCommandProfile(
 
 /** Stores only app-local operational preferences. No router secrets are written here. */
 class NodeProfileRepository(context: Context) {
-    private val prefs = context.getSharedPreferences("node_profiles", Context.MODE_PRIVATE)
+    private val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+    private val prefs = EncryptedSharedPreferences.create(
+        context, "node_profiles", masterKey,
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
 
     fun get(nodeId: Long): NodeCommandProfile {
         val raw = prefs.getString("node_$nodeId", null) ?: return NodeCommandProfile()
