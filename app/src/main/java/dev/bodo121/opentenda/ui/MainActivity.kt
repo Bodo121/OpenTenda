@@ -287,6 +287,7 @@ private fun ConsoleScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
 
 @Composable
 private fun ToolsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
+    var confirmRestore by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Diagnostics & persistence", style = MaterialTheme.typography.titleLarge)
         Button(onClick = { vm.runCommand("iwpriv wlan0") }) { Text("List wireless MIBs") }
@@ -299,6 +300,7 @@ private fun ToolsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
         Button(onClick = { vm.runCommand("free") }) { Text("Memory") }
         Button(onClick = { vm.runCommand("dmesg") }) { Text("Kernel log") }
         Button(onClick = vm::findApplyCommands) { Text("Find apply command strings") }
+        Button(onClick = { confirmRestore = true }) { Text("Restore latest safe backup") }
         var bootLabel by remember { mutableStateOf("Volatile tweak") }
         var bootCommand by remember { mutableStateOf("") }
         var undoCommand by remember { mutableStateOf("") }
@@ -318,6 +320,15 @@ private fun ToolsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
         state.diagnostics?.let { Text(it) }
         Text("Experimental boot hooks are unverified. Never write directly to /dev/mtd* or run firmware tools.")
     }
+}
+
+    if (confirmRestore) AlertDialog(
+        onDismissRequest = { confirmRestore = false },
+        title = { Text("Restore latest backup?") },
+        text = { Text("This restores safe differing configuration keys from the latest encrypted backup. Mesh identity, system role and danger-tier keys are excluded. A pre-restore snapshot is used for automatic rollback.") },
+        confirmButton = { TextButton(onClick = { confirmRestore = false; vm.restoreLatestBackup() }) { Text("Restore") } },
+        dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("Cancel") } }
+    )
 }
 
 @Composable
