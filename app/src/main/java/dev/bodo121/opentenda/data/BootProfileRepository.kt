@@ -11,7 +11,7 @@ data class VolatileCommand(val command: String, val undoCommand: String, val lab
 class BootProfileRepository(context: Context) {
     private val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
     private val prefs = EncryptedSharedPreferences.create(
-        context, "volatile_boot_profiles", masterKey,
+        context, "volatile_boot_profiles_secure_v2", masterKey,
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
