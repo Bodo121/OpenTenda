@@ -537,7 +537,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val values = ConfigParser.parse(config.output)
             val profile = bootProfiles.get(nodeId)
             val replay = profile.map { item ->
-                val result = runCatching { recovered.execute(item.command, 20_000) }
+                val result = runCatching { recoveredClient.execute(item.command, 20_000) }
                 "${item.label}: ${if (result.getOrNull()?.exitCode == 0) "applied" else "FAILED"}"
             }
             _state.value = _state.value.copy(
