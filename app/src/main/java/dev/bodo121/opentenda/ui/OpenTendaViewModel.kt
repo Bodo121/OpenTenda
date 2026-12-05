@@ -451,7 +451,14 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                         "Node ${it.nodeId}: ${it.detail}"
                     }
                 )
-                if (result.success) _state.value = _state.value.copy(pending = emptyMap())
+                if (result.success) {
+                    lastChangedForPersistence = changes
+                    allNodes.forEach { node ->
+                        val profile = profiles.get(node.id)
+                        profiles.save(node.id, profile.copy(volatileKeys = profile.volatileKeys - changes.keys))
+                    }
+                    _state.value = _state.value.copy(pending = emptyMap())
+                }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(transactionBusy = false, transactionReport = "All-node operation aborted: ${e.message}")
             } finally {
