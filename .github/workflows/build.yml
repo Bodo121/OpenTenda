@@ -35,7 +35,7 @@ jobs:
       - name: Make wrapper executable
         run: chmod +x ./gradlew
       - name: Run tests, assemble debug APK and lint
-        run: ./gradlew --no-daemon test assembleDebug lintDebug
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
