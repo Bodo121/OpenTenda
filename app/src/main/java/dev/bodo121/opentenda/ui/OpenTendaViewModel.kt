@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
 
 data class OpenTendaState(
     val nodes: List<NodeEntity> = emptyList(),
@@ -86,7 +87,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             lastChangedForPersistence = emptyMap()
             client = TelnetClient(node.host, node.port, node.username, vault.get(id).orEmpty())
             _state.value = _state.value.copy(activeNodeId = id, connected = false, config = emptyMap(), pending = emptyMap(), error = null, showSecrets = false, bootProfile = bootProfiles.get(id))
-            refresh()
+            startMonitoring()
         }
     }
 
@@ -248,6 +249,90 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
      * Must be called with the Activity from the screen. No software-only bypass is
      * provided; if system authentication is unavailable, secrets stay masked.
      */
+    fun applyChangesToAllNodes() {
+        viewModelScope.launch {
+            val changes = _state.value.pending
+            if (changes.isEmpty()) return@launch
+            val invalid = ConfigParser.validate(changes)
+            if (invalid.isNotEmpty()) {
+                _state.value = _state.value.copy(error = "Rejected invalid keys/values: ${invalid.joinToString()}")
+                return@launch
+            }
+            if (changes.keys.any { it == "sys.role" || it == "sys.mode" }) {
+                _state.value = _state.value.copy(error = "sys.role and sys.mode are observation-only and cannot be changed.")
+                return@launch
+            }
+            _state.value = _state.value.copy(transactionBusy = true, transactionReport = "Connecting to all nodes and taking encrypted backups…")
+            val connected = mutableListOf<TelnetClient>()
+            try {
+                val allNodes = nodeDao.observeNodes().first()
+                require(allNodes.size >= 2) { "At least two configured nodes are required." }
+                val adapters = allNodes.map { node ->
+                    val password = vault.get(node.id) ?: throw IllegalStateException("Missing stored credentials for ${node.name}")
+                    val telnet = TelnetClient(node.host, node.port, node.username, password)
+                    connected += telnet
+                    val profile = profiles.get(node.id)
+                    object : ConfigNodeClient {
+                        override val nodeId: Long = node.id
+                        override val isMain: Boolean = node.isMainOverride == true
+                        private var snapshotTaken = false
+                        override suspend fun readAll(): Map<String, String> {
+                            val result = telnet.execute("cfm get '.*'", 40_000)
+                            check(result.exitCode == 0) { "Node ${node.name}: cfm get failed" }
+                            val values = ConfigParser.parse(result.output)
+                            if (!snapshotTaken) {
+                                backupDao.insert(BackupEntity(
+                                    nodeId = node.id,
+                                    encryptedConfig = BackupCipher.encrypt(result.output),
+                                    label = "Pre-transaction automatic backup"
+                                ))
+                                snapshotTaken = true
+                            }
+                            return values
+                        }
+                        override suspend fun write(key: String, value: String): Boolean {
+                            val command = profile.setTemplate.replace("{k}", ConfigParser.shellQuote(key))
+                                .replace("{v}", ConfigParser.shellQuote(value))
+                            return telnet.execute(command, 20_000).exitCode == 0
+                        }
+                        override suspend fun readKey(key: String): String? {
+                            val result = telnet.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000)
+                            return ConfigParser.parse(result.output)[key]
+                                ?: result.output.trim().takeIf { it.isNotEmpty() && '=' !in it }
+                        }
+                        override suspend fun commit(): Boolean =
+                            profile.commitTemplate.isBlank() || telnet.execute(profile.commitTemplate, 30_000).exitCode == 0
+                        override suspend fun reload(): Boolean {
+                            for (command in profile.reloadCommands) {
+                                if (command.contains('\n') || command.contains('\r')) return false
+                                if (telnet.execute(command, 40_000).exitCode != 0) return false
+                            }
+                            return true
+                        }
+                    }
+                }
+                val forbidden = changes.keys.filter {
+                    (schema.isDangerous(it) && !it.contains("mesh", true)) || it == "sys.role" || it == "sys.mode"
+                }
+                require(forbidden.isEmpty()) { "Danger-tier keys blocked: ${forbidden.joinToString()}" }
+                val result = MultiNodeTransactionCoordinator().apply(adapters, changes)
+                _state.value = _state.value.copy(
+                    transactionBusy = false,
+                    transactionReport = result.message + "\\n" + result.results.joinToString("\\n") {
+                        "Node ${it.nodeId}: ${it.detail}"
+                    }
+                )
+                if (result.success) _state.value = _state.value.copy(pending = emptyMap())
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(transactionBusy = false, transactionReport = "All-node operation aborted: ${e.message}")
+            } finally {
+                connected.forEach { runCatching { it.close() } }
+                if (_state.value.transactionBusy) _state.value = _state.value.copy(transactionBusy = false)
+                refresh()
+            }
+        }
+    }
+
     fun requestSecretReveal(activity: FragmentActivity) {
         val manager = BiometricManager.from(activity)
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
