@@ -299,8 +299,9 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun applyChangesToAllNodes() {
         viewModelScope.launch {
-            val changes = _state.value.pending
-            if (changes.isEmpty()) return@launch
+            val requestedChanges = _state.value.pending
+            if (requestedChanges.isEmpty()) return@launch
+            val changes = schema.expandChanges(requestedChanges, _state.value.config)
             val invalid = ConfigParser.validate(changes)
             if (invalid.isNotEmpty()) {
                 _state.value = _state.value.copy(error = "Rejected invalid keys/values: ${invalid.joinToString()}")
