@@ -209,8 +209,32 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val rebootDetected = currentUptime != null && previousUptimeSeconds != null && currentUptime < previousUptimeSeconds!!
             val config = active.execute("cfm get '.*'", 40_000)
             if (config.exitCode != 0) throw IllegalStateException(config.output)
-            val parsedConfig = ConfigParser.parse(config.output)
+            var parsedConfig = ConfigParser.parse(config.output)
             val activeNodeId = _state.value.activeNodeId
+            val nodeProfile = activeNodeId?.let(profiles::get)
+            val recoveryResults = if (rebootDetected && nodeProfile != null && nodeProfile.templatesVerified) {
+                val results = nodeProfile.recoveryValues.map { (key, value) ->
+                    if (parsedConfig[key] == value) {
+                        "$key: already persisted"
+                    } else {
+                        val command = nodeProfile.setTemplate.replace("{k}", ConfigParser.shellQuote(key))
+                            .replace("{v}", ConfigParser.shellQuote(value))
+                        val set = active.execute(command, 20_000)
+                        val read = active.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000)
+                        val actual = ConfigParser.parse(read.output)[key] ?: read.output.trim()
+                        "$key: ${if (set.exitCode == 0 && actual == value) "reapplied" else "REAPPLY FAILED"}"
+                    }
+                }
+                if (results.any { it.endsWith("reapplied") }) {
+                    if (nodeProfile.commitTemplate.isNotBlank()) active.execute(nodeProfile.commitTemplate, 30_000)
+                    nodeProfile.reloadCommands.forEach { active.execute(it, 40_000) }
+                    val refreshed = active.execute("cfm get '.*'", 40_000)
+                    if (refreshed.exitCode == 0) parsedConfig = ConfigParser.parse(refreshed.output)
+                }
+                results
+            } else if (rebootDetected && nodeProfile?.recoveryValues?.isNotEmpty() == true) {
+                listOf("Recovery values skipped: command templates are not verified.")
+            } else emptyList()
             val rebootCommands = if (rebootDetected && activeNodeId != null) bootProfiles.get(activeNodeId) else emptyList()
             val replayResults = if (rebootCommands.isNotEmpty()) rebootCommands.map { item ->
                 val result = active.execute(item.command, 20_000)
@@ -231,6 +255,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 connected = true,
                 config = parsedConfig,
                 status = status.output + (if (rebootDetected) "\nRouter reboot detected." else "") +
+                    recoveryResults.joinToString("\n", prefix = if (recoveryResults.isEmpty()) "" else "\nConfig recovery:\n") +
                     replayResults.joinToString("\n", prefix = if (replayResults.isEmpty()) "" else "\nBoot profile replay:\n"),
                 monitorOutput = formattedInterfaces + "\n\n" + monitor.output.substringAfter("__ROUTES__").take(5_000),
                 bootProfile = activeNodeId?.let(bootProfiles::get) ?: emptyList(),
