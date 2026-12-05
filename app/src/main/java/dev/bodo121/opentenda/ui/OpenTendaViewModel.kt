@@ -1,6 +1,8 @@
 package dev.bodo121.opentenda.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.wifi.WifiManager
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -34,7 +36,9 @@ data class OpenTendaState(
     val bootProfile: List<VolatileCommand> = emptyList(),
     val monitorOutput: String? = null,
     val transactionReport: String? = null,
-    val transactionBusy: Boolean = false
+    val transactionBusy: Boolean = false,
+    val discoveredNodes: List<DiscoveredNode> = emptyList(),
+    val scanningNodes: Boolean = false
 )
 
 class OpenTendaViewModel(application: Application) : AndroidViewModel(application) {
@@ -64,6 +68,39 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             nodeDao.observeNodes().collect { nodes ->
                 _state.value = _state.value.copy(nodes = nodes)
                 if (_state.value.activeNodeId == null && nodes.isNotEmpty()) selectNode(nodes.first().id)
+            }
+        }
+    }
+
+    fun markMainNode(id: Long) {
+        viewModelScope.launch {
+            nodeDao.setMainNode(id)
+            _state.value = _state.value.copy(diagnostics = "Main mesh node manually designated.")
+        }
+    }
+
+    fun scanNodes() {
+        viewModelScope.launch {
+            val configuredHost = _state.value.nodes.firstOrNull()?.host
+            val wifi = getApplication<Application>().applicationContext
+                .getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val ip = configuredHost ?: run {
+                val value = wifi.connectionInfo.ipAddress
+                if (value == 0) null else listOf(
+                    value and 0xff, (value shr 8) and 0xff, (value shr 16) and 0xff, (value shr 24) and 0xff
+                ).joinToString(".")
+            }
+            if (ip == null) {
+                _state.value = _state.value.copy(error = "Connect to the router Wi-Fi before scanning.")
+                return@launch
+            }
+            _state.value = _state.value.copy(scanningNodes = true, discoveredNodes = emptyList())
+            try {
+                val found = NodeScanner().scan(ip)
+                _state.value = _state.value.copy(discoveredNodes = found, scanningNodes = false,
+                    diagnostics = "Found ${found.size} device(s) accepting Telnet on TCP/23. Add credentials manually.")
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(scanningNodes = false, error = "LAN scan failed: ${e.message}")
             }
         }
     }
