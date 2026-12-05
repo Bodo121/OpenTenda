@@ -57,6 +57,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     private var setTemplate = "cfm set {k} {v}"
     private var commitTemplate = "cfm commit"
     private var reloadCommands = emptyList<String>()
+    private var commandTemplatesConfirmed = false
     private var lastChangedForPersistence: Map<String, String> = emptyMap()
     private var rebootExpectedValues: Map<String, String> = emptyMap()
     private var previousUptimeSeconds: Long? = null
@@ -180,6 +181,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             setTemplate = profile.setTemplate
             commitTemplate = profile.commitTemplate
             reloadCommands = profile.reloadCommands
+            commandTemplatesConfirmed = profile.templatesVerified
             lastChangedForPersistence = emptyMap()
             previousUptimeSeconds = null
             client = TelnetClient(node.host, node.port, node.username, vault.get(id).orEmpty())
@@ -291,6 +293,10 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.value = _state.value.copy(error = "Rejected invalid keys/values: ${invalid.joinToString()}")
                 return@launch
             }
+            if (!commandTemplatesConfirmed) {
+                _state.value = _state.value.copy(error = "Run syntax detection and explicitly save verified set/commit/reload templates for this node in Setup before writing.")
+                return@launch
+            }
             if (changes.keys.any { it.contains("mesh", true) || it == "sys.role" || it == "sys.mode" }) {
                 _state.value = _state.value.copy(error = "Mesh identity and system-role changes require the all-node workflow; sys.role/sys.mode remain read-only.")
                 return@launch
@@ -311,6 +317,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     label = "Pre-change automatic backup"
                 ))
                 val profile = profiles.get(activeNodeId)
+                check(profile.templatesVerified) { "Verify and save command templates before restoring a backup." }
                 val adapter = object : ConfigNodeClient {
                     override val nodeId: Long = activeNodeId
                     override val isMain = false
@@ -393,6 +400,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     val telnet = TelnetClient(node.host, node.port, node.username, password)
                     connected += telnet
                     val profile = profiles.get(node.id)
+                    check(profile.templatesVerified) { "Command templates are not verified for ${node.name}. Select that node, verify syntax and save its templates first." }
                     object : ConfigNodeClient {
                         override val nodeId: Long = node.id
                         override val isMain: Boolean = node.isMainOverride == true
@@ -522,9 +530,11 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         setTemplate = set
         commitTemplate = commit
         reloadCommands = reload.filter(String::isNotBlank).filterNot { it.contains('\n') || it.contains('\r') }
+        commandTemplatesConfirmed = true
         _state.value.activeNodeId?.let { nodeId ->
             profiles.save(nodeId, profiles.get(nodeId).copy(
-                setTemplate = setTemplate, commitTemplate = commitTemplate, reloadCommands = reloadCommands
+                setTemplate = setTemplate, commitTemplate = commitTemplate, reloadCommands = reloadCommands,
+                templatesVerified = true
             ))
         }
         _state.value = _state.value.copy(diagnostics = "Command templates saved for this node.")
