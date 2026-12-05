@@ -316,9 +316,11 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
             val meshKeys = changes.keys.filter { it.contains("mesh", true) }
-            if (meshKeys.isNotEmpty() && !meshConfirmed) {
-                pendingMeshConfirmation = meshKeys.sorted().joinToString(",")
-                _state.value = _state.value.copy(meshConfirmationRequired = true, error = "Mesh settings affect shared node identity/radio state. Confirm before applying to all nodes.")
+            val requiredMeshConfirmation = meshKeys.sorted().joinToString(",")
+            if (meshKeys.isNotEmpty() && (!meshConfirmed || pendingMeshConfirmation != requiredMeshConfirmation)) {
+                pendingMeshConfirmation = requiredMeshConfirmation
+                meshConfirmed = false
+                _state.value = _state.value.copy(meshConfirmationRequired = true, error = "Mesh settings affect shared node identity/radio state. Confirm this exact key set before applying to all nodes.")
                 return@launch
             }
             meshConfirmed = false
