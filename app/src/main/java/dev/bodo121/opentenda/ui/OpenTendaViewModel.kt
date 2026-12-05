@@ -662,27 +662,29 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         }
         rebootExpectedValues = expected
         rebootExpectedNodeId = nodeId
-        _state.value = _state.value.copy(diagnostics = "Persistence verification armed for ${expected.size} key(s). Use Reboot & recover; the app will reconnect and verify them automatically.")
+        val profile = profiles.get(nodeId)
+        profiles.save(nodeId, profile.copy(recoveryValues = profile.recoveryValues + expected))
+        _state.value = _state.value.copy(diagnostics = "Persistence verification armed for " + expected.size + " key(s). Recovery values are stored locally and will be reapplied after a detected reboot.")
     }
 
     fun verifyPersistenceAfterReconnect() {
         viewModelScope.launch {
             val active = client ?: return@launch
-            val expected = rebootExpectedValues
-            if (expected.isEmpty() || rebootExpectedNodeId != _state.value.activeNodeId) {
-                _state.value = _state.value.copy(error = "No reboot test is armed for this node.")
+            val nodeId = _state.value.activeNodeId ?: return@launch
+            val storedRecovery = profiles.get(nodeId).recoveryValues
+            val expected = if (rebootExpectedNodeId == nodeId && rebootExpectedValues.isNotEmpty()) rebootExpectedValues else storedRecovery
+            if (expected.isEmpty()) {
+                _state.value = _state.value.copy(error = "No persistence test or saved recovery values exist for this node.")
                 return@launch
             }
             val results = expected.map { (key, value) ->
                 val output = active.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000).output
                 val actual = ConfigParser.parse(output)[key] ?: output.trim().takeIf { it.isNotEmpty() && '=' !in it }
                 val survived = actual == value
-                if (!survived) {
-                    _state.value.activeNodeId?.let { profiles.markVolatile(it, key) }
-                }
-                "${if (survived) "PERSISTED" else "VOLATILE / MISMATCH"} $key"
+                if (!survived) profiles.markVolatile(nodeId, key)
+                "${if (survived) "PERSISTED" else "MISMATCH / RECOVERY VALUE RETAINED"} $key"
             }
-            _state.value = _state.value.copy(diagnostics = results.joinToString("\n"))
+            _state.value = _state.value.copy(diagnostics = results.joinToString("\\n"))
             lastChangedForPersistence = emptyMap()
             rebootExpectedValues = emptyMap()
             rebootExpectedNodeId = null
