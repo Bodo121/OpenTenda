@@ -167,14 +167,20 @@ class TelnetClient(
                 252, 254 -> i = (i + 3).coerceAtMost(combined.size) // WONT / DONT
                 250 -> { // subnegotiation through IAC SE
                     i += 2
-                    while (i + 1 < bytes.size) {
+                    var foundEnd = false
+                    while (i + 1 < combined.size) {
                         if ((combined[i].toInt() and 0xff) == 255 && (combined[i + 1].toInt() and 0xff) == 240) {
                             i += 2
+                            foundEnd = true
                             break
                         }
                         i++
                     }
-                    if (i >= combined.size) { pendingIac = combined.copyOfRange(combined.size, combined.size); break }
+                    if (!foundEnd) {
+                        // Retain the whole subnegotiation so its terminator can arrive in a later TCP packet.
+                        pendingIac = combined.copyOfRange(i - (i - 2).coerceAtLeast(0), combined.size)
+                        break
+                    }
                 }
                 255 -> { visible.write(255); i += 2 }
                 else -> i += 2
