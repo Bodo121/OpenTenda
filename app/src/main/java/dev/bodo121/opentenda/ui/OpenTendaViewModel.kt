@@ -166,8 +166,13 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 val commitResult = if (commit && commitTemplate.isNotBlank()) active.execute(commitTemplate) else null
                 val reloadResult = if (commit) reloadCommands.map { command ->
-                    val result = active.execute(command, 40_000)
-                    "reload $command: exit ${result.exitCode}"
+                    val safe = command.trim()
+                    if (safe.isEmpty() || safe.contains('\n') || safe.contains('\r')) {
+                        "reload skipped: invalid multi-line command"
+                    } else {
+                        val result = active.execute(safe, 40_000)
+                        "reload $safe: exit ${result.exitCode}"
+                    }
                 } else emptyList()
                 lastChangedForPersistence = expandedChanges
                 _state.value = _state.value.copy(
