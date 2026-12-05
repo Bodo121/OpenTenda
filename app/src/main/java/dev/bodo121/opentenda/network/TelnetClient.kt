@@ -112,11 +112,11 @@ class TelnetClient(
 
             when {
                 sentUser && !sentPassword &&
-                    (lowerLine.endsWith("login:") || lowerLine.endsWith("username:")) ->
+                    isUsernamePrompt(lowerLine) ->
                     throw TelnetAuthenticationException("Router repeated the login prompt; credentials may be wrong")
                 sentPassword && lowerLine.endsWith("password:") ->
                     throw TelnetAuthenticationException("Router repeated the password prompt; credentials may be wrong")
-                !sentUser && (lowerLine.endsWith("login:") || lowerLine.endsWith("username:")) -> {
+                !sentUser && isUsernamePrompt(lowerLine) -> {
                     writeLine(username)
                     sentUser = true
                     transcript.clear()
@@ -139,6 +139,9 @@ class TelnetClient(
             "Timed out waiting for router shell prompt (userSent=$sentUser, passwordSent=$sentPassword, received='$received')"
         )
     }
+
+    private fun isUsernamePrompt(line: String): Boolean =
+        line.endsWith("login:") || line.endsWith("username:") || line.endsWith("login as:")
 
     private fun stripAnsi(value: String): String =
         value.replace(Regex("\\u001B\\[[0-?]*[ -/]*[@-~]"), "")
