@@ -41,6 +41,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     private var commitTemplate = "cfm commit"
     private var reloadCommands = emptyList<String>()
     private var lastChangedForPersistence: Map<String, String> = emptyMap()
+    private var rebootExpectedValues: Map<String, String> = emptyMap()
+    private var rebootExpectedNodeId: Long? = null
     private val _state = MutableStateFlow(OpenTendaState())
     val state: StateFlow<OpenTendaState> = _state.asStateFlow()
 
@@ -271,9 +273,9 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     fun verifyPersistenceAfterReconnect() {
         viewModelScope.launch {
             val active = client ?: return@launch
-            val expected = lastChangedForPersistence
-            if (expected.isEmpty()) {
-                _state.value = _state.value.copy(error = "No saved key changes are queued for comparison.")
+            val expected = rebootExpectedValues
+            if (expected.isEmpty() || rebootExpectedNodeId != _state.value.activeNodeId) {
+                _state.value = _state.value.copy(error = "No reboot test is armed for this node.")
                 return@launch
             }
             val results = expected.map { (key, value) ->
@@ -287,6 +289,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             }
             _state.value = _state.value.copy(diagnostics = results.joinToString("\\n"))
             lastChangedForPersistence = emptyMap()
+            rebootExpectedValues = emptyMap()
+            rebootExpectedNodeId = null
         }
     }
 
