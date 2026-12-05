@@ -150,8 +150,11 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val expandedChanges = schema.expandChanges(changes, ConfigParser.parse(full.output))
                 val meshKeys = expandedChanges.keys.filter { it.contains("mesh", true) || it == "mesh.id" }
                 if (meshKeys.isNotEmpty()) {
-                    val required = meshKeys.sorted().joinToString(",")
                     throw IllegalStateException("Mesh keys require coordinated all-node application. This single-node screen will not write mesh credentials.")
+                }
+                val riskKeys = expandedChanges.keys.filter { schema.isDangerous(it) }
+                if (riskKeys.isNotEmpty()) {
+                    throw IllegalStateException("Danger-tier keys are blocked in this initial single-node editor: ${riskKeys.joinToString()}")
                 }
                 val results = mutableListOf<String>()
                 for ((key, value) in expandedChanges) {
