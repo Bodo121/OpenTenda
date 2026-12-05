@@ -455,12 +455,15 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun testPersistence() {
-        if (lastChangedForPersistence.isEmpty()) {
-            _state.value = _state.value.copy(error = "Save at least one key before starting a persistence test.")
+        val expected = lastChangedForPersistence
+        val nodeId = _state.value.activeNodeId
+        if (expected.isEmpty() || nodeId == null) {
+            _state.value = _state.value.copy(error = "Save at least one successfully verified key before starting a persistence test.")
             return
         }
-        val expected = lastChangedForPersistence
-        _state.value = _state.value.copy(diagnostics = "Persistence test armed for ${expected.size} key(s). Confirm the reboot button; after the node reconnects, run the test again to compare recorded values.")
+        rebootExpectedValues = expected
+        rebootExpectedNodeId = nodeId
+        _state.value = _state.value.copy(diagnostics = "Persistence verification armed for ${expected.size} key(s). Use Reboot & recover; the app will reconnect and verify them automatically.")
     }
 
     fun verifyPersistenceAfterReconnect() {
@@ -489,13 +492,53 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun reboot() {
         viewModelScope.launch {
-            try {
-                client?.execute("reboot", 3_000)
-                client?.close()
-                _state.value = _state.value.copy(connected = false, status = "Reboot command sent. Reconnect after the node returns, then run Verify persistence.")
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(status = "Connection closed during reboot: ${e.message}", connected = false)
+            val nodeId = _state.value.activeNodeId ?: return@launch
+            val node = nodeDao.getNode(nodeId) ?: return@launch
+            _state.value = _state.value.copy(connected = false, status = "Sending reboot and waiting for the node to return…")
+            runCatching { client?.execute("reboot", 3_000) }
+            client?.close()
+            var recovered: TelnetClient? = null
+            var lastError = "No response yet"
+            for (attempt in 1..90) {
+                delay(2_000)
+                val candidate = TelnetClient(node.host, node.port, node.username, vault.get(nodeId).orEmpty(), connectTimeoutMs = 2_500, loginTimeoutMs = 3_000)
+                try {
+                    val probe = candidate.execute("uptime", 5_000)
+                    if (probe.exitCode == 0) {
+                        val config = candidate.execute("cfm get '.*'", 25_000)
+                        check(config.exitCode == 0) { "Router shell returned but cfm is not ready" }
+                        recovered = candidate
+                        break
+                    }
+                    lastError = probe.output
+                } catch (e: Exception) {
+                    lastError = e.message ?: "Connection failed"
+                    candidate.close()
+                }
+                _state.value = _state.value.copy(status = "Waiting for router… attempt $attempt/90")
             }
+            if (recovered == null) {
+                _state.value = _state.value.copy(connected = false, error = "Automatic recovery timed out: $lastError")
+                return@launch
+            }
+            client?.close()
+            client = recovered
+            val config = recovered.execute("cfm get '.*'", 25_000)
+            val values = ConfigParser.parse(config.output)
+            val profile = bootProfiles.get(nodeId)
+            val replay = profile.map { item ->
+                val result = runCatching { recovered.execute(item.command, 20_000) }
+                "${item.label}: ${if (result.getOrNull()?.exitCode == 0) "applied" else "FAILED"}"
+            }
+            _state.value = _state.value.copy(
+                connected = true,
+                config = values,
+                bootProfile = profile,
+                status = "Router recovered automatically.\\n" + replay.joinToString("\\n"),
+                error = null
+            )
+            if (rebootExpectedNodeId == nodeId && rebootExpectedValues.isNotEmpty()) verifyPersistenceAfterReconnect()
+            startMonitoring()
         }
     }
 
