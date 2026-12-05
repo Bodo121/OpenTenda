@@ -40,6 +40,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     private var setTemplate = "cfm set {k} {v}"
     private var commitTemplate = "cfm commit"
     private var reloadCommands = emptyList<String>()
+    private var lastChangedForPersistence: Map<String, String> = emptyMap()
     private val _state = MutableStateFlow(OpenTendaState())
     val state: StateFlow<OpenTendaState> = _state.asStateFlow()
 
@@ -68,6 +69,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             setTemplate = profile.setTemplate
             commitTemplate = profile.commitTemplate
             reloadCommands = profile.reloadCommands
+            lastChangedForPersistence = emptyMap()
             client = TelnetClient(node.host, node.port, node.username, vault.get(id).orEmpty())
             _state.value = _state.value.copy(activeNodeId = id, connected = false, config = emptyMap(), pending = emptyMap(), error = null, showSecrets = false)
             refresh()
