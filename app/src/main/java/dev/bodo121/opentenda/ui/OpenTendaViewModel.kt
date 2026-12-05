@@ -495,9 +495,9 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                         !schema.isDangerous(key)
                 }
                 check(restore.isNotEmpty()) { "No safe, differing keys were found in the latest backup." }
-                val profile = profiles.get(nodeId)
+                val profile = profiles.get(activeNodeId)
                 val adapter = object : ConfigNodeClient {
-                    override val nodeId = nodeId
+                    override val nodeId: Long = activeNodeId
                     override val isMain = false
                     override suspend fun readAll() = current
                     override suspend fun write(key: String, value: String): Boolean {
