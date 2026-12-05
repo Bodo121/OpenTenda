@@ -320,8 +320,6 @@ private fun ToolsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
         state.diagnostics?.let { Text(it) }
         Text("Experimental boot hooks are unverified. Never write directly to /dev/mtd* or run firmware tools.")
     }
-}
-
     if (confirmRestore) AlertDialog(
         onDismissRequest = { confirmRestore = false },
         title = { Text("Restore latest backup?") },
