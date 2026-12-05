@@ -119,21 +119,21 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 "${item.label}: exit ${result.exitCode}"
             } else emptyList()
             val monitor = active.execute(
-                "echo __PROC_NET_DEV__; cat /proc/net/dev; echo __ROUTES__; route -n 2>/dev/null; echo __BRIDGES__; brctl show 2>/dev/null; echo __STATIONS__; for p in /proc/wlan0/sta_info /proc/wlan1/sta_info; do [ -r \\$p ] && echo \\$p && cat \\$p; done",
+                "echo __PROC_NET_DEV__; cat /proc/net/dev; echo __ROUTES__; route -n 2>/dev/null; echo __BRIDGES__; brctl show 2>/dev/null; echo __STATIONS__; for p in /proc/wlan0/sta_info /proc/wlan1/sta_info; do [ -r \$p ] && echo \$p && cat \$p; done",
                 20_000
             )
             val interfaceRows = InterfaceMonitorParser.parseProcNetDev(
                 monitor.output.substringAfter("__PROC_NET_DEV__").substringBefore("__ROUTES__")
             )
-            val formattedInterfaces = interfaceRows.joinToString("\\n") { row ->
+            val formattedInterfaces = interfaceRows.joinToString("\n") { row ->
                 "${row.name}: RX ${InterfaceMonitorParser.formatBytes(row.rxBytes)} (${row.rxPackets} packets, ${row.rxErrors} errors) | TX ${InterfaceMonitorParser.formatBytes(row.txBytes)} (${row.txPackets} packets, ${row.txErrors} errors)"
             }
             _state.value = _state.value.copy(
                 connected = true,
                 config = parsedConfig,
-                status = status.output + if (rebootDetected) "\\nRouter reboot detected." else "" +
-                    replayResults.joinToString("\\n", prefix = if (replayResults.isEmpty()) "" else "\\nBoot profile replay:\\n"),
-                monitorOutput = formattedInterfaces + "\\n\\n" + monitor.output.substringAfter("__ROUTES__").take(5_000),
+                status = status.output + if (rebootDetected) "\nRouter reboot detected." else "" +
+                    replayResults.joinToString("\n", prefix = if (replayResults.isEmpty()) "" else "\nBoot profile replay:\n"),
+                monitorOutput = formattedInterfaces + "\n\n" + monitor.output.substringAfter("__ROUTES__").take(5_000),
                 bootProfile = activeNodeId?.let(bootProfiles::get) ?: emptyList(),
                 error = null,
                 showSecrets = false
@@ -248,7 +248,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 } else {
                     _state.value = _state.value.copy(
                         lastBackupId = backupId,
-                        transactionReport = result.message + "\\n" + result.results.joinToString("\\n") { it.detail },
+                        transactionReport = result.message + "\n" + result.results.joinToString("\n") { it.detail },
                         error = if (result.rollbackComplete) "Write failed; original configuration was restored." else "Write failed and rollback was incomplete. Inspect router immediately."
                     )
                 }
@@ -328,7 +328,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val result = MultiNodeTransactionCoordinator().apply(adapters, changes)
                 _state.value = _state.value.copy(
                     transactionBusy = false,
-                    transactionReport = result.message + "\\n" + result.results.joinToString("\\n") {
+                    transactionReport = result.message + "\n" + result.results.joinToString("\n") {
                         "Node ${it.nodeId}: ${it.detail}"
                     }
                 )
@@ -493,7 +493,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 "${if (survived) "PERSISTED" else "VOLATILE / MISMATCH"} $key"
             }
-            _state.value = _state.value.copy(diagnostics = results.joinToString("\\n"))
+            _state.value = _state.value.copy(diagnostics = results.joinToString("\n"))
             lastChangedForPersistence = emptyMap()
             rebootExpectedValues = emptyMap()
             rebootExpectedNodeId = null
@@ -544,7 +544,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 connected = true,
                 config = values,
                 bootProfile = profile,
-                status = "Router recovered automatically.\\n" + replay.joinToString("\\n"),
+                status = "Router recovered automatically.\n" + replay.joinToString("\n"),
                 error = null
             )
             if (rebootExpectedNodeId == nodeId && rebootExpectedValues.isNotEmpty()) verifyPersistenceAfterReconnect()
