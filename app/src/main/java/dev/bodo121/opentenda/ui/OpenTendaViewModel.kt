@@ -707,7 +707,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val actual = ConfigParser.parse(output)[key] ?: output.trim().takeIf { it.isNotEmpty() && '=' !in it }
                 val survived = actual == value
                 if (!survived) profiles.markVolatile(nodeId, key)
-                "${if (survived) "PERSISTED" else "MISMATCH / RECOVERY VALUE RETAINED"} $key"
+                "${if (survived) "MATCHED AFTER REBOOT" else "MISMATCH / RECOVERY VALUE RETAINED"} $key"
             }
             _state.value = _state.value.copy(diagnostics = results.joinToString("\\n"))
             lastChangedForPersistence = emptyMap()
@@ -782,7 +782,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 error = null
             )
             previousUptimeSeconds = null
-            if (rebootExpectedNodeId == nodeId && rebootExpectedValues.isNotEmpty()) verifyPersistenceAfterReconnect()
+            if (rebootExpectedValues.isNotEmpty() || profiles.get(nodeId).recoveryValues.isNotEmpty()) verifyPersistenceAfterReconnect()
             startMonitoring()
         }
     }
