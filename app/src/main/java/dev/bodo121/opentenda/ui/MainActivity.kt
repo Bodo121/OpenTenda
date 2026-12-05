@@ -106,6 +106,7 @@ private fun NodesScreen(state: OpenTendaState, vm: OpenTendaViewModel, add: () -
             Button(onClick = add) { Text("Add node") }
             Button(onClick = vm::refresh) { Text("Refresh") }
             Button(onClick = vm::scanNodes, enabled = !state.scanningNodes) { Text(if (state.scanningNodes) "Scanning…" else "Discover nodes") }
+            Button(onClick = vm::detectMainNodeCandidates, enabled = !state.detectingMainNode && state.nodes.isNotEmpty()) { Text(if (state.detectingMainNode) "Detecting…" else "Detect main node") }
             Button(onClick = reboot, enabled = state.connected) { Text("Reboot & recover") }
         }
         state.nodes.forEach { node ->
@@ -124,6 +125,19 @@ private fun NodesScreen(state: OpenTendaState, vm: OpenTendaViewModel, add: () -
             }
         }
         if (state.nodes.isEmpty()) Text("No nodes yet. Add a router IP and Telnet credentials to begin.")
+        if (state.mainNodeCandidates.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Main-node evidence ranking (heuristic)", style = MaterialTheme.typography.titleMedium)
+                    state.mainNodeCandidates.forEach { candidate ->
+                        val node = state.nodes.firstOrNull { it.id == candidate.evidence.nodeId }
+                        Text((node?.name ?: "Node " + candidate.evidence.nodeId) + " · score " + candidate.score)
+                        candidate.reasons.forEach { reason -> Text("• " + reason, style = MaterialTheme.typography.bodySmall) }
+                        TextButton(onClick = { vm.markMainNode(candidate.evidence.nodeId) }) { Text("Designate as main") }
+                    }
+                }
+            }
+        }
         if (state.discoveredNodes.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
