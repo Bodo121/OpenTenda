@@ -3,8 +3,6 @@ package dev.bodo121.opentenda.network
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.ServerSocket
 import java.net.Socket
 import kotlin.concurrent.thread
@@ -18,19 +16,29 @@ class TelnetClientTest {
         return server to worker
     }
 
+    private fun readTelnetLine(socket: Socket): String {
+        val bytes = java.io.ByteArrayOutputStream()
+        while (true) {
+            val value = socket.getInputStream().read()
+            if (value < 0 || value == 10) break
+            bytes.write(value)
+        }
+        return bytes.toString("UTF-8")
+    }
+
     private fun markerResponse(token: String, body: String, exitCode: Int = 0): String =
         "S$token\n$body\nE${token}$exitCode\n"
 
     @Test fun loginAndMarkerParsing() = runBlocking {
         val (server, worker) = server { socket ->
             val out = socket.getOutputStream()
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             out.write("login: ".toByteArray()); out.flush()
-            assertEquals("admin", reader.readLine())
+            assertEquals("admin", readTelnetLine(socket))
             out.write("Password: ".toByteArray()); out.flush()
-            assertEquals("secret", reader.readLine())
+            assertEquals("secret", readTelnetLine(socket))
             out.write("# ".toByteArray()); out.flush()
-            val command = reader.readLine()
+            val command = readTelnetLine(socket)
+            assertTrue("Telnet command must end in CRLF", command.endsWith("\r"))
             val token = Regex("echo S([^;]+);").find(command)!!.groupValues[1]
             out.write(markerResponse(token, "hello world").toByteArray())
             out.flush()
@@ -52,13 +60,12 @@ class TelnetClientTest {
             val out = socket.getOutputStream()
             out.write(byteArrayOf(255.toByte(), 251.toByte(), 1, 255.toByte(), 253.toByte(), 3))
             out.write("login: ".toByteArray()); out.flush()
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             // The server's WILL/DO options trigger DONT/WONT replies before the username.
-            assertTrue(reader.readLine().endsWith("u"))
+            assertTrue(readTelnetLine(socket).endsWith("u"))
             out.write("Password: ".toByteArray()); out.flush()
-            assertEquals("p", reader.readLine())
+            assertEquals("p", readTelnetLine(socket))
             out.write("# ".toByteArray()); out.flush()
-            val command = reader.readLine()
+            val command = readTelnetLine(socket)
             val token = Regex("echo S([^;]+);").find(command)!!.groupValues[1]
             out.write(byteArrayOf(255.toByte(), 250.toByte(), 24, 1, 2, 255.toByte(), 240.toByte()))
             out.write(markerResponse(token, "ok").toByteArray()); out.flush()
@@ -78,11 +85,10 @@ class TelnetClientTest {
     @Test fun supportsPasswordOnlyPromptAndAnsiShellPromptWithoutNewlines() = runBlocking {
         val (server, _) = server { socket ->
             val out = socket.getOutputStream()
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             out.write("Tenda router ready\r\nPassword: ".toByteArray()); out.flush()
-            assertEquals("router-secret", reader.readLine())
+            assertEquals("router-secret", readTelnetLine(socket))
             out.write("\u001B[32mroot@tenda:/#\u001B[0m ".toByteArray()); out.flush()
-            val command = reader.readLine()
+            val command = readTelnetLine(socket)
             val token = Regex("echo S([^;]+);").find(command)!!.groupValues[1]
             out.write(markerResponse(token, "router-shell-ok").toByteArray()); out.flush()
             Thread.sleep(100)
@@ -99,9 +105,8 @@ class TelnetClientTest {
     @Test fun repeatedLoginPromptIsWrongCredentials() = runBlocking {
         val (server, _) = server { socket ->
             val out = socket.getOutputStream()
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             out.write("login: ".toByteArray()); out.flush()
-            assertEquals("bad", reader.readLine())
+            assertEquals("bad", readTelnetLine(socket))
             out.write("login: ".toByteArray()); out.flush()
             Thread.sleep(200)
         }
@@ -119,13 +124,12 @@ class TelnetClientTest {
     @Test fun unterminatedOutputTimesOut() = runBlocking {
         val (server, _) = server { socket ->
             val out = socket.getOutputStream()
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             out.write("login: ".toByteArray()); out.flush()
-            assertEquals("u", reader.readLine())
+            assertEquals("u", readTelnetLine(socket))
             out.write("Password: ".toByteArray()); out.flush()
-            assertEquals("p", reader.readLine())
+            assertEquals("p", readTelnetLine(socket))
             out.write("# ".toByteArray()); out.flush()
-            reader.readLine()
+            readTelnetLine(socket)
             out.write("partial output".toByteArray()); out.flush()
             Thread.sleep(600)
         }
@@ -146,13 +150,12 @@ class TelnetClientTest {
                 server.accept().use { socket ->
                     accepted++
                     val out = socket.getOutputStream()
-                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                    out.write("login: ".toByteArray()); out.flush()
-                    assertEquals("u", reader.readLine())
+                            out.write("login: ".toByteArray()); out.flush()
+                    assertEquals("u", readTelnetLine(socket))
                     out.write("Password: ".toByteArray()); out.flush()
-                    assertEquals("p", reader.readLine())
+                    assertEquals("p", readTelnetLine(socket))
                     out.write("# ".toByteArray()); out.flush()
-                    val command = reader.readLine()
+                    val command = readTelnetLine(socket)
                     val token = Regex("echo S([^;]+);").find(command)!!.groupValues[1]
                     out.write(markerResponse(token, "ok").toByteArray()); out.flush()
                     if (index == 0) socket.shutdownOutput()
