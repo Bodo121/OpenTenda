@@ -30,8 +30,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Generate Gradle wrapper
+        run: gradle wrapper --gradle-version 8.9
+      - name: Make wrapper executable
+        run: chmod +x ./gradlew
       - name: Run tests, assemble debug APK and lint
-        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug lintDebug
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug lintDebug
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -62,6 +66,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Generate Gradle wrapper
+        run: gradle wrapper --gradle-version 8.9
+      - name: Make wrapper executable
+        run: chmod +x ./gradlew
       - name: Decode signing key (optional)
         id: signing
         env:
@@ -89,9 +97,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ "$SIGNING_ENABLED" = "true" ]; then
-            gradle --no-daemon --stacktrace assembleRelease               -Pandroid.injected.signing.store.file="$STORE_FILE"               -Pandroid.injected.signing.store.password="$STORE_PASSWORD"               -Pandroid.injected.signing.key.alias="$KEY_ALIAS"               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            ./gradlew --no-daemon --stacktrace assembleRelease               -Pandroid.injected.signing.store.file="$STORE_FILE"               -Pandroid.injected.signing.store.password="$STORE_PASSWORD"               -Pandroid.injected.signing.key.alias="$KEY_ALIAS"               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           else
-            gradle --no-daemon --stacktrace assembleRelease
+            ./gradlew --no-daemon --stacktrace assembleRelease
           fi
       - name: Upload release APK
         uses: actions/upload-artifact@v4
