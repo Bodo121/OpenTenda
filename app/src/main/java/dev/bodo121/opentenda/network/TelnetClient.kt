@@ -102,6 +102,11 @@ class TelnetClient(
             val lowerLine = lastLine.lowercase()
 
             when {
+                sentUser && !sentPassword &&
+                    (lowerLine.endsWith("login:") || lowerLine.endsWith("username:")) ->
+                    throw TelnetAuthenticationException("Router repeated the login prompt; credentials may be wrong")
+                sentPassword && lowerLine.endsWith("password:") ->
+                    throw TelnetAuthenticationException("Router repeated the password prompt; credentials may be wrong")
                 !sentUser && (lowerLine.endsWith("login:") || lowerLine.endsWith("username:")) -> {
                     writeLine(username)
                     sentUser = true
