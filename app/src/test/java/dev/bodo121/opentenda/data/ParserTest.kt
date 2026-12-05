@@ -50,7 +50,7 @@ class ParserTest {
 
     @Test fun parsesClientRemarkMacPrefix() {
         val item = ClientRemark.parse("aa:bb:cc:dd:ee:ffliving-room")
-        assertEquals("LIVING-ROOM", item!!.mac.takeLast(2) + item.name.uppercase().take(0))
+        assertEquals("AA:BB:CC:DD:EE:FF", item!!.mac)
         assertEquals("living-room", item.name)
         assertNull(ClientRemark.parse("no-mac-name"))
     }
