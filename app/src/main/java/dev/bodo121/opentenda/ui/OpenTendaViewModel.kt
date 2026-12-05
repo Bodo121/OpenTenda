@@ -754,6 +754,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                         break
                     }
                     lastError = if (beforeUptime != null && probedUptime != null && probedUptime >= beforeUptime) "Router has not restarted yet" else probe.output
+                    candidate.close()
                 } catch (e: Exception) {
                     lastError = e.message ?: "Connection failed"
                     candidate.close()
