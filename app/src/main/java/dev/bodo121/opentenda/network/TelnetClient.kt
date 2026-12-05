@@ -69,7 +69,9 @@ class TelnetClient(
     }
 
     private suspend fun ensureConnected() = withContext(Dispatchers.IO) {
-        if (socket?.isConnected == true && socket?.isClosed == false) return@withContext
+        if (socket?.isConnected == true && socket?.isClosed == false && socket?.isInputShutdown == false) {
+            return@withContext
+        }
         closeSocket()
         val s = Socket()
         s.tcpNoDelay = true
@@ -86,30 +88,49 @@ class TelnetClient(
         val transcript = StringBuilder()
         var sentUser = false
         var sentPassword = false
+
         while (System.nanoTime() < deadline) {
             val chunk = readAvailable(500)
             if (chunk.isNotEmpty()) transcript.append(chunk.toString(Charsets.UTF_8).replace("\r", ""))
-            val tail = transcript.toString().takeLast(160).trimEnd().lowercase()
+
+            // Routers may include ANSI colour codes or a hostname in their prompt.
+            val plain = stripAnsi(transcript.toString()).replace("\u0000", "")
+            val lastLine = plain.lineSequence().lastOrNull().orEmpty().trim()
+            val lowerLine = lastLine.lowercase()
+
             when {
-                tail.endsWith("login:") || tail.endsWith("username:") -> {
-                    if (sentUser) throw TelnetAuthenticationException("Router repeated the login prompt; credentials may be wrong")
+                !sentUser && (lowerLine.endsWith("login:") || lowerLine.endsWith("username:")) -> {
                     writeLine(username)
                     sentUser = true
                     transcript.clear()
                 }
-                tail.endsWith("password:") -> {
-                    if (sentPassword) throw TelnetAuthenticationException("Router repeated the password prompt; credentials may be wrong")
+                !sentPassword && lowerLine.endsWith("password:") -> {
                     writeLine(password)
                     sentPassword = true
                     transcript.clear()
                 }
-                transcript.contains("Login incorrect", ignoreCase = true) ||
-                    transcript.contains("authentication failed", ignoreCase = true) ->
+                plain.contains("Login incorrect", ignoreCase = true) ||
+                    plain.contains("authentication failed", ignoreCase = true) ->
                     throw TelnetAuthenticationException("Router rejected the credentials")
-                tail.endsWith("#") || tail.endsWith("$") || tail.endsWith(">") -> return@withContext
+                isShellPrompt(lastLine) -> return@withContext
             }
         }
-        throw TelnetException("Timed out waiting for router shell prompt")
+
+        val received = stripAnsi(transcript.toString()).takeLast(180)
+            .replace("\n", "\\n").replace("\r", "\\r")
+        throw TelnetException(
+            "Timed out waiting for router shell prompt (userSent=$sentUser, passwordSent=$sentPassword, received='$received')"
+        )
+    }
+
+    private fun stripAnsi(value: String): String =
+        value.replace(Regex("\\u001B\\[[0-?]*[ -/]*[@-~]"), "")
+            .replace(Regex("\\u001B\\][^\\u0007]*(?:\\u0007|\\u001B\\\\)"), "")
+
+    private fun isShellPrompt(line: String): Boolean {
+        if (line.isBlank()) return false
+        val candidate = line.trim()
+        return candidate.endsWith("#") || candidate.endsWith("$") || candidate.endsWith(">")
     }
 
     private suspend fun readCommand(start: String, endPrefix: String, timeoutMs: Long): CommandResult =
@@ -145,6 +166,7 @@ class TelnetClient(
     private fun filterTelnet(bytes: ByteArray): ByteArray {
         val combined = pendingIac + bytes
         val visible = ByteArrayOutputStream()
+        pendingIac = ByteArray(0)
         var i = 0
         while (i < combined.size) {
             val b = combined[i].toInt() and 0xff
@@ -163,7 +185,10 @@ class TelnetClient(
                         i += 3
                     } else { pendingIac = combined.copyOfRange(i, combined.size); break }
                 }
-                252, 254 -> i = (i + 3).coerceAtMost(combined.size)
+                252, 254 -> {
+                    if (i + 2 < combined.size) i += 3
+                    else { pendingIac = combined.copyOfRange(i, combined.size); break }
+                }
                 250 -> {
                     val subStart = i
                     i += 2
