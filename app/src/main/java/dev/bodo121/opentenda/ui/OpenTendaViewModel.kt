@@ -215,7 +215,6 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val config = active.execute("cfm get '.*'", 40_000)
             if (config.exitCode != 0) throw IllegalStateException(config.output)
             var parsedConfig = ConfigParser.parse(config.output)
-            val activeNodeId = _state.value.activeNodeId
             val nodeProfile = activeNodeId?.let(profiles::get)
             val recoveryResults = if (rebootDetected && nodeProfile != null && nodeProfile.templatesVerified) {
                 val results = nodeProfile.recoveryValues.map { (key, value) ->
