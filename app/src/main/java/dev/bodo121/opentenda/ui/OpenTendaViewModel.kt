@@ -1,7 +1,6 @@
 package dev.bodo121.opentenda.ui
 
 import android.app.Application
-import android.content.Context
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -15,6 +14,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 
 data class OpenTendaState(
     val nodes: List<NodeEntity> = emptyList(),
@@ -28,7 +30,10 @@ data class OpenTendaState(
     val error: String? = null,
     val showSecrets: Boolean = false,
     val lastBackupId: Long? = null,
-    val bootProfile: List<VolatileCommand> = emptyList()
+    val bootProfile: List<VolatileCommand> = emptyList(),
+    val monitorOutput: String? = null,
+    val transactionReport: String? = null,
+    val transactionBusy: Boolean = false
 )
 
 class OpenTendaViewModel(application: Application) : AndroidViewModel(application) {
@@ -38,6 +43,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     private val backupDao = database.backups()
     private var client: TelnetClient? = null
     private val profiles = NodeProfileRepository(application)
+    private val bootProfiles = BootProfileRepository(application)
+    private var monitorJob: Job? = null
     private val schema = SchemaRepository(application)
     private var setTemplate = "cfm set {k} {v}"
     private var commitTemplate = "cfm commit"
@@ -84,42 +91,63 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refresh() {
-        viewModelScope.launch {
-            val active = client ?: return@launch
-            try {
-                val status = active.execute("uptime; free | grep Mem", 15_000)
-                val uptime = Regex("up\\s+(?:(\\d+) days?,\\s*)?(?:(\\d+):(\\d+)|(?:(\\d+) min))")
-                    .find(status.output)
-                val currentUptime = uptime?.let { m ->
-                    (m.groupValues[1].toLongOrNull() ?: 0L) * 86400 +
-                        (m.groupValues[2].toLongOrNull() ?: 0L) * 3600 +
-                        (m.groupValues[3].toLongOrNull() ?: 0L) * 60 +
-                        (m.groupValues[4].toLongOrNull() ?: 0L) * 60
-                }
-                val rebootDetected = currentUptime != null && previousUptimeSeconds != null && currentUptime < previousUptimeSeconds!!
-                if (currentUptime != null) previousUptimeSeconds = currentUptime
-                val config = active.execute("cfm get '.*'", 40_000)
-                if (config.exitCode != 0) throw IllegalStateException(config.output)
-                val parsedConfig = ConfigParser.parse(config.output)
-                val activeNodeId = _state.value.activeNodeId
-                val bootProfile = activeNodeId?.let(profiles::get)
-                val rebootCommands = if (rebootDetected && activeNodeId != null) bootProfiles.get(activeNodeId) else emptyList()
-                if (rebootCommands.isNotEmpty()) {
-                    _state.value = _state.value.copy(bootProfile = rebootCommands, diagnostics = "Router reboot detected. Reapplying ${rebootCommands.size} app-side volatile profile command(s). Review the profile for an undo action.")
-                }
-                val replayResults = if (rebootCommands.isNotEmpty()) rebootCommands.map { item ->
-                    val applied = active.execute(item.command, 20_000)
-                    "${item.label}: exit ${applied.exitCode}"
-                } else emptyList()
-                _state.value = _state.value.copy(
-                    connected = true,
-                    config = parsedConfig,
-                    status = status.output + if (rebootDetected && replay.isNotEmpty()) "\\nRouter reboot detected; ${replay.size} volatile key(s) need profile values." else "",
-                    error = null,
-                    showSecrets = false
-                )
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(connected = false, error = "Cannot reach node on the local LAN: ${e.message}")
+        viewModelScope.launch { refreshNow() }
+    }
+
+    private suspend fun refreshNow() {
+        val active = client ?: return
+        try {
+            val status = active.execute("uptime; free | grep Mem", 15_000)
+            val uptime = Regex("up\\s+(?:(\\d+) days?,\\s*)?(?:(\\d+):(\\d+)|(?:(\\d+) min))")
+                .find(status.output)
+            val currentUptime = uptime?.let { m ->
+                (m.groupValues[1].toLongOrNull() ?: 0L) * 86400 +
+                    (m.groupValues[2].toLongOrNull() ?: 0L) * 3600 +
+                    (m.groupValues[3].toLongOrNull() ?: 0L) * 60 +
+                    (m.groupValues[4].toLongOrNull() ?: 0L) * 60
+            }
+            val rebootDetected = currentUptime != null && previousUptimeSeconds != null && currentUptime < previousUptimeSeconds!!
+            if (currentUptime != null) previousUptimeSeconds = currentUptime
+            val config = active.execute("cfm get '.*'", 40_000)
+            if (config.exitCode != 0) throw IllegalStateException(config.output)
+            val parsedConfig = ConfigParser.parse(config.output)
+            val activeNodeId = _state.value.activeNodeId
+            val rebootCommands = if (rebootDetected && activeNodeId != null) bootProfiles.get(activeNodeId) else emptyList()
+            val replayResults = if (rebootCommands.isNotEmpty()) rebootCommands.map { item ->
+                val result = active.execute(item.command, 20_000)
+                "${item.label}: exit ${result.exitCode}"
+            } else emptyList()
+            val monitor = active.execute(
+                "echo __PROC_NET_DEV__; cat /proc/net/dev; echo __ROUTES__; route -n 2>/dev/null; echo __BRIDGES__; brctl show 2>/dev/null; echo __STATIONS__; for p in /proc/wlan0/sta_info /proc/wlan1/sta_info; do [ -r \\$p ] && echo \\$p && cat \\$p; done",
+                20_000
+            )
+            val interfaceRows = InterfaceMonitorParser.parseProcNetDev(
+                monitor.output.substringAfter("__PROC_NET_DEV__").substringBefore("__ROUTES__")
+            )
+            val formattedInterfaces = interfaceRows.joinToString("\\n") { row ->
+                "${row.name}: RX ${InterfaceMonitorParser.formatBytes(row.rxBytes)} (${row.rxPackets} packets, ${row.rxErrors} errors) | TX ${InterfaceMonitorParser.formatBytes(row.txBytes)} (${row.txPackets} packets, ${row.txErrors} errors)"
+            }
+            _state.value = _state.value.copy(
+                connected = true,
+                config = parsedConfig,
+                status = status.output + if (rebootDetected) "\\nRouter reboot detected." else "" +
+                    replayResults.joinToString("\\n", prefix = if (replayResults.isEmpty()) "" else "\\nBoot profile replay:\\n"),
+                monitorOutput = formattedInterfaces + "\\n\\n" + monitor.output.substringAfter("__ROUTES__").take(5_000),
+                bootProfile = activeNodeId?.let(bootProfiles::get) ?: emptyList(),
+                error = null,
+                showSecrets = false
+            )
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(connected = false, error = "Cannot reach node on the local LAN: ${e.message}")
+        }
+    }
+
+    fun startMonitoring() {
+        monitorJob?.cancel()
+        monitorJob = viewModelScope.launch {
+            while (isActive) {
+                refreshNow()
+                delay(10_000)
             }
         }
     }
