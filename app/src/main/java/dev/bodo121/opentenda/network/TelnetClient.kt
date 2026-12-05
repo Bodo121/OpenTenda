@@ -90,7 +90,7 @@ class TelnetClient(
         while (System.nanoTime() < deadline) {
             val chunk = readAvailable(500)
             if (chunk.isNotEmpty()) transcript.append(chunk.toString(Charsets.UTF_8).replace("\r", ""))
-            val tail = transcript.takeLast(120).lowercase()
+            val tail = transcript.toString().takeLast(120).lowercase()
             when {
                 Regex("(login|user ?name)\\s*:\\s*$").containsMatchIn(tail) -> {
                     if (sentUser) throw TelnetAuthenticationException("Router repeated the login prompt; credentials may be wrong")
