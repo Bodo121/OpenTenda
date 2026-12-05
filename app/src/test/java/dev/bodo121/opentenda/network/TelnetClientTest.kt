@@ -16,14 +16,15 @@ class TelnetClientTest {
         return server to worker
     }
 
-    private fun readTelnetLine(socket: Socket): String {
+    private fun readTelnetLine(socket: Socket, preserveCarriageReturn: Boolean = false): String {
         val bytes = java.io.ByteArrayOutputStream()
         while (true) {
             val value = socket.getInputStream().read()
             if (value < 0 || value == 10) break
             bytes.write(value)
         }
-        return bytes.toString("UTF-8")
+        val line = bytes.toString("UTF-8")
+        return if (preserveCarriageReturn) line else line.removeSuffix("\r")
     }
 
     private fun markerResponse(token: String, body: String, exitCode: Int = 0): String =
@@ -37,7 +38,7 @@ class TelnetClientTest {
             out.write("Password: ".toByteArray()); out.flush()
             assertEquals("secret", readTelnetLine(socket))
             out.write("# ".toByteArray()); out.flush()
-            val command = readTelnetLine(socket)
+            val command = readTelnetLine(socket, preserveCarriageReturn = true)
             assertTrue("Telnet command must end in CRLF", command.endsWith("\r"))
             val token = Regex("echo S([^;]+);").find(command)!!.groupValues[1]
             out.write(markerResponse(token, "hello world").toByteArray())
