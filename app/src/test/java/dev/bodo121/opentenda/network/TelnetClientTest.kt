@@ -74,6 +74,28 @@ class TelnetClientTest {
         } finally { server.close() }
     }
 
+
+    @Test fun supportsPasswordOnlyPromptAndAnsiShellPromptWithoutNewlines() = runBlocking {
+        val (server, _) = server { socket ->
+            val out = socket.getOutputStream()
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            out.write("Tenda router ready\\r\\nPassword: ".toByteArray()); out.flush()
+            assertEquals("router-secret", reader.readLine())
+            out.write("\\u001B[32mroot@tenda:/#\\u001B[0m ".toByteArray()); out.flush()
+            val command = reader.readLine()
+            val token = Regex("echo S([^;]+);").find(command)!!.groupValues[1]
+            out.write(markerResponse(token, "router-shell-ok").toByteArray()); out.flush()
+            Thread.sleep(100)
+        }
+        try {
+            TelnetClient("127.0.0.1", server.localPort, "root", "router-secret").use { client ->
+                val result = client.execute("echo test")
+                assertEquals(0, result.exitCode)
+                assertTrue(result.output.contains("router-shell-ok"))
+            }
+        } finally { server.close() }
+    }
+
     @Test fun repeatedLoginPromptIsWrongCredentials() = runBlocking {
         val (server, _) = server { socket ->
             val out = socket.getOutputStream()
