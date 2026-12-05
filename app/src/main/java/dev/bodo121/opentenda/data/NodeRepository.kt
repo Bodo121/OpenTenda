@@ -79,7 +79,7 @@ class RouterRepository(private val telnet: TelnetClient, private val setTemplate
     }
 
     suspend fun status(): String = telnet.execute(
-        "uptime; free | grep Mem; for i in wlan0 wlan0-va0 wlan1; do echo clients $i $(grep -c addr /proc/$i/sta_info 2>/dev/null); done",
+        "uptime; free | grep Mem; for i in wlan0 wlan0-va0 wlan1; do echo clients \$i $(grep -c addr /proc/\$i/sta_info 2>/dev/null); done",
         20_000
     ).output
 
