@@ -699,13 +699,14 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 _state.value = _state.value.copy(status = "Waiting for router… attempt $attempt/90")
             }
-            if (recovered == null) {
+            val recoveredClient = recovered
+            if (recoveredClient == null) {
                 _state.value = _state.value.copy(connected = false, error = "Automatic recovery timed out: $lastError")
                 return@launch
             }
             client?.close()
-            client = recovered
-            val config = recovered.execute("cfm get '.*'", 25_000)
+            client = recoveredClient
+            val config = recoveredClient.execute("cfm get '.*'", 25_000)
             val values = ConfigParser.parse(config.output)
             val profile = bootProfiles.get(nodeId)
             val replay = profile.map { item ->
