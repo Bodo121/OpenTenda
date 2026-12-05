@@ -2,6 +2,10 @@ package dev.bodo121.opentenda.ui
 
 import android.app.Application
 import android.content.Context
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -49,7 +53,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun addNode(name: String, host: String, username: String, password: String) {
         viewModelScope.launch {
-            val id = nodeDao.upsert(NodeEntity(name = name.trim(), host = host.trim(), username = username.trim(), encryptedPassword = "vault:$name"))
+            val id = nodeDao.upsert(NodeEntity(name = name.trim(), host = host.trim(), username = username.trim(), encryptedPassword = "stored-in-keystore-vault"))
             vault.put(id, password)
             selectNode(id)
         }
@@ -59,9 +63,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val node = nodeDao.getNode(id) ?: return@launch
             client?.close()
-            val pass = vault.get(id).orEmpty()
-            client = TelnetClient(node.host, node.port, node.username, pass)
-            _state.value = _state.value.copy(activeNodeId = id, connected = false, config = emptyMap(), pending = emptyMap(), error = null)
+            client = TelnetClient(node.host, node.port, node.username, vault.get(id).orEmpty())
+            _state.value = _state.value.copy(activeNodeId = id, connected = false, config = emptyMap(), pending = emptyMap(), error = null, showSecrets = false)
             refresh()
         }
     }
@@ -77,7 +80,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     connected = true,
                     config = ConfigParser.parse(config.output),
                     status = status.output,
-                    error = null
+                    error = null,
+                    showSecrets = false
                 )
             } catch (e: Exception) {
                 _state.value = _state.value.copy(connected = false, error = "Cannot reach node on the local LAN: ${e.message}")
@@ -94,7 +98,11 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     fun previewChanges() {
         val changes = _state.value.pending
         val current = _state.value.config
-        val diff = changes.map { (key, value) -> "$key: ${current[key] ?: "<missing>"} → $value" }.joinToString("\n")
+        val diff = changes.map { (key, value) ->
+            val old = if (ConfigParser.secretKeys(mapOf(key to "" )).isNotEmpty()) "••••" else current[key] ?: "<missing>"
+            val new = if (ConfigParser.secretKeys(mapOf(key to "" )).isNotEmpty()) "••••" else value
+            "$key: $old → $new"
+        }.joinToString("\n")
         _state.value = _state.value.copy(diagnostics = if (diff.isBlank()) "No pending changes." else diff)
     }
 
@@ -103,13 +111,18 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val active = client ?: return@launch
             val changes = _state.value.pending
             if (changes.isEmpty()) return@launch
+            val invalid = ConfigParser.validate(changes)
+            if (invalid.isNotEmpty()) {
+                _state.value = _state.value.copy(error = "Rejected invalid keys/values: ${invalid.joinToString()}")
+                return@launch
+            }
             try {
                 val full = active.execute("cfm get '.*'", 40_000)
                 if (full.exitCode != 0) throw IllegalStateException("Backup read failed")
                 val nodeId = _state.value.activeNodeId ?: return@launch
                 val backupId = backupDao.insert(BackupEntity(
                     nodeId = nodeId,
-                    encryptedConfig = BackupCipher.encrypt(getApplication(), full.output)
+                    encryptedConfig = BackupCipher.encrypt(full.output)
                 ))
                 val results = mutableListOf<String>()
                 for ((key, value) in changes) {
@@ -120,10 +133,15 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     results += "${if (set.exitCode == 0 && actual == value) "OK" else "FAIL"} $key"
                 }
                 val commitResult = if (commit && commitTemplate.isNotBlank()) active.execute(commitTemplate) else null
+                val reloadResult = if (commit) reloadCommands.map { command ->
+                    val result = active.execute(command, 40_000)
+                    "reload $command: exit ${result.exitCode}"
+                } else emptyList()
                 _state.value = _state.value.copy(
                     pending = emptyMap(),
                     lastBackupId = backupId,
-                    diagnostics = results.joinToString("\n") + (commitResult?.let { "\nCommit exit ${it.exitCode}: ${it.output}" } ?: "")
+                    diagnostics = results.joinToString("\n") + (commitResult?.let { "\nCommit exit ${it.exitCode}: ${it.output}" } ?: "") +
+                        reloadResult.joinToString("\n", prefix = if (reloadResult.isEmpty()) "" else "\n")
                 )
                 refresh()
             } catch (e: Exception) {
@@ -132,9 +150,40 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun requestSecretReveal() {
-        // The UI requests a reveal; platform BiometricPrompt integration is added below.
-        _state.value = _state.value.copy(showSecrets = !_state.value.showSecrets)
+    /**
+     * Must be called with the Activity from the screen. No software-only bypass is
+     * provided; if system authentication is unavailable, secrets stay masked.
+     */
+    fun requestSecretReveal(activity: FragmentActivity) {
+        val manager = BiometricManager.from(activity)
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            _state.value = _state.value.copy(error = "Configure device lock or strong biometrics before revealing router credentials.")
+            return
+        }
+        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    _state.value = _state.value.copy(showSecrets = true, error = null)
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    _state.value = _state.value.copy(showSecrets = false, error = "Authentication cancelled: $errString")
+                }
+                override fun onAuthenticationFailed() {
+                    _state.value = _state.value.copy(showSecrets = false, error = "Authentication failed. Secrets remain masked.")
+                }
+            })
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Reveal router credentials")
+            .setSubtitle("Authenticate to view passwords stored on this device")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
+    }
+
+    fun maskSecrets() {
+        _state.value = _state.value.copy(showSecrets = false)
     }
 
     fun runCommand(command: String) {
@@ -150,14 +199,30 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun detectSyntax() {
-        runCommand("cfm 2>&1; echo '--- cfm --help ---'; cfm --help 2>&1")
+        viewModelScope.launch {
+            try {
+                val usage = client?.execute("cfm 2>&1", 15_000)
+                val help = client?.execute("cfm --help 2>&1", 15_000)
+                _state.value = _state.value.copy(diagnostics = "cfm exit=${usage?.exitCode}\n${usage?.output}\n\ncfm --help exit=${help?.exitCode}\n${help?.output}")
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(error = e.message)
+            }
+        }
     }
 
     fun saveCommandSettings(set: String, commit: String, reload: List<String>) {
+        if (!set.contains("{k}") || !set.contains("{v}")) {
+            _state.value = _state.value.copy(error = "Set template must contain {k} and {v}.")
+            return
+        }
+        if (listOf(set, commit).any { it.contains('\n') || it.contains('\r') }) {
+            _state.value = _state.value.copy(error = "Command templates must be single-line commands.")
+            return
+        }
         setTemplate = set
         commitTemplate = commit
-        reloadCommands = reload.filter(String::isNotBlank)
-        _state.value = _state.value.copy(diagnostics = "Command templates saved locally for this app session.")
+        reloadCommands = reload.filter(String::isNotBlank).filterNot { it.contains('\n') || it.contains('\r') }
+        _state.value = _state.value.copy(diagnostics = "Command templates saved for this app session.")
     }
 
     fun testApplyCandidates() {
@@ -182,8 +247,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun testPersistence() {
-        _state.value = _state.value.copy(diagnostics = "Persistence test requires an explicit reboot cycle. Save changes first; this screen records per-key outcomes after reconnect.")
-        // Automatic disruptive reboot is deliberately not started without an explicit user flow.
+        _state.value = _state.value.copy(diagnostics = "Persistence test is staged but not automated yet. Save changes, record the values, reboot from the confirmation dialog, reconnect, then read each key to compare.")
     }
 
     fun reboot() {
@@ -200,13 +264,14 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         client?.close()
+        database.close()
         super.onCleared()
     }
 }
 
 /** AES-GCM encrypts backup contents locally; backup blobs are never logged. */
 private object BackupCipher {
-    fun encrypt(context: Context, clearText: String): String {
+    fun encrypt(clearText: String): String {
         val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val alias = "opentenda_backup_key"
         val key = if (keyStore.containsAlias(alias)) keyStore.getKey(alias, null) as javax.crypto.SecretKey
