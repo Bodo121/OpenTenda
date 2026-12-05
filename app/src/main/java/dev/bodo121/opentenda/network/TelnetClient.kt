@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class CommandResult(val exitCode: Int, val output: String, val timedOut: Boolean = false)
 
-class TelnetException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class TelnetException(message: String, cause: Throwable? = null) : Exception(message, cause)
 class TelnetAuthenticationException(message: String) : TelnetException(message)
 
 /**
