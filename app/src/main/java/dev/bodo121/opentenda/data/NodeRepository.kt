@@ -73,7 +73,7 @@ class RouterRepository(private val telnet: TelnetClient, private val setTemplate
     }
 
     suspend fun restore(backup: Map<String, String>, current: Map<String, String>): List<WriteResult> {
-        val skip = Regex("""current_power|stamp|serial|ifname|\\.ssidnum|\\.ssid_max""", RegexOption.IGNORE_CASE)
+        val skip = Regex("""current_power|stamp|serial|ifname|ssidnum|ssid_max""", RegexOption.IGNORE_CASE)
         val diff = backup.filter { (key, value) -> current[key] != value && !skip.containsMatchIn(key) }
         return write(diff)
     }
