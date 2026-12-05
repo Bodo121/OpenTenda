@@ -69,10 +69,22 @@ class TelnetClient(
             } catch (e: Throwable) {
                 last = e
                 closeSocket()
-                if (attempt == 1) throw TelnetException("Telnet $connectionStage failed for $host:$port: ${e.message}", e)
+                if (attempt == 1) throw TelnetException("Telnet $connectionStage failed for $host:$port: ${describeFailure(e)}", e)
             }
         }
         throw TelnetException("Telnet command failed", last)
+    }
+
+    /** Preserve useful diagnostics even when an IOException/NPE has a null message. */
+    private fun describeFailure(error: Throwable): String {
+        val parts = generateSequence(error) { it.cause }
+            .take(4)
+            .map { cause ->
+                val detail = cause.message?.takeIf { it.isNotBlank() }
+                if (detail == null) cause.javaClass.simpleName else "${cause.javaClass.simpleName}: $detail"
+            }
+            .toList()
+        return parts.joinToString(" <- ").ifBlank { error.javaClass.name }
     }
 
     private suspend fun ensureConnected() = withContext(Dispatchers.IO) {
