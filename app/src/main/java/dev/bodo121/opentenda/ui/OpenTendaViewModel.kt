@@ -538,6 +538,11 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             _state.value = _state.value.copy(error = "Boot profile commands must be single-line and under 2000 characters.")
             return
         }
+        val forbidden = listOf("/dev/mtd", "flash_erase", "mpp_upgrade", "tendaupload", "mkfs", "dd if=", "rm -rf")
+        if (listOf(command, undoCommand).any { line -> forbidden.any { line.contains(it, true) } }) {
+            _state.value = _state.value.copy(error = "Boot profiles cannot contain flash, firmware-upgrade, filesystem-format or destructive filesystem commands.")
+            return
+        }
         bootProfiles.add(nodeId, VolatileCommand(command, undoCommand, label.ifBlank { command }))
         _state.value = _state.value.copy(bootProfile = bootProfiles.get(nodeId), diagnostics = "Volatile boot command saved locally for this node.")
     }
