@@ -79,9 +79,9 @@ class TelnetClientTest {
         val (server, _) = server { socket ->
             val out = socket.getOutputStream()
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-            out.write("Tenda router ready\\r\\nPassword: ".toByteArray()); out.flush()
+            out.write("Tenda router ready\r\nPassword: ".toByteArray()); out.flush()
             assertEquals("router-secret", reader.readLine())
-            out.write("\\u001B[32mroot@tenda:/#\\u001B[0m ".toByteArray()); out.flush()
+            out.write("\u001B[32mroot@tenda:/#\u001B[0m ".toByteArray()); out.flush()
             val command = reader.readLine()
             val token = Regex("echo S([^;]+);").find(command)!!.groupValues[1]
             out.write(markerResponse(token, "router-shell-ok").toByteArray()); out.flush()
