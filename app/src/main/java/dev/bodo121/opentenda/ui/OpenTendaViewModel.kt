@@ -27,7 +27,8 @@ data class OpenTendaState(
     val diagnostics: String? = null,
     val error: String? = null,
     val showSecrets: Boolean = false,
-    val lastBackupId: Long? = null
+    val lastBackupId: Long? = null,
+    val bootProfile: List<VolatileCommand> = emptyList()
 )
 
 class OpenTendaViewModel(application: Application) : AndroidViewModel(application) {
@@ -77,7 +78,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             reloadCommands = profile.reloadCommands
             lastChangedForPersistence = emptyMap()
             client = TelnetClient(node.host, node.port, node.username, vault.get(id).orEmpty())
-            _state.value = _state.value.copy(activeNodeId = id, connected = false, config = emptyMap(), pending = emptyMap(), error = null, showSecrets = false)
+            _state.value = _state.value.copy(activeNodeId = id, connected = false, config = emptyMap(), pending = emptyMap(), error = null, showSecrets = false, bootProfile = bootProfiles.get(id))
             refresh()
         }
     }
@@ -103,6 +104,9 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val activeNodeId = _state.value.activeNodeId
                 val bootProfile = activeNodeId?.let(profiles::get)
                 val rebootCommands = if (rebootDetected && activeNodeId != null) bootProfiles.get(activeNodeId) else emptyList()
+                if (rebootCommands.isNotEmpty()) {
+                    _state.value = _state.value.copy(bootProfile = rebootCommands, diagnostics = "Router reboot detected. Reapplying ${rebootCommands.size} app-side volatile profile command(s). Review the profile for an undo action.")
+                }
                 val replayResults = if (rebootCommands.isNotEmpty()) rebootCommands.map { item ->
                     val applied = active.execute(item.command, 20_000)
                     "${item.label}: exit ${applied.exitCode}"
@@ -324,7 +328,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         bootProfiles.add(nodeId, VolatileCommand(command, undoCommand, label.ifBlank { command }))
-        _state.value = _state.value.copy(diagnostics = "Volatile boot command saved locally for this node.")
+        _state.value = _state.value.copy(bootProfile = bootProfiles.get(nodeId), diagnostics = "Volatile boot command saved locally for this node.")
     }
 
     fun runBootProfileUndo(index: Int) {
@@ -333,7 +337,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val item = bootProfiles.get(nodeId).getOrNull(index) ?: return@launch
             runCatching { client?.execute(item.undoCommand, 20_000) }
             bootProfiles.remove(nodeId, index)
-            _state.value = _state.value.copy(diagnostics = "Undo command sent and boot profile entry removed.")
+            _state.value = _state.value.copy(bootProfile = bootProfiles.get(nodeId), diagnostics = "Undo command sent and boot profile entry removed.")
         }
     }
 
