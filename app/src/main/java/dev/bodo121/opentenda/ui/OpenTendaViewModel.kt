@@ -215,7 +215,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         if (expected != null && typedText == "APPLY MESH CHANGE") {
             meshConfirmed = true
             pendingMeshConfirmation = expected
-            _state.value = _state.value.copy(diagnostics = "Typed confirmation recorded. Mesh-key saves remain blocked until an all-node apply flow exists.")
+            _state.value = _state.value.copy(diagnostics = "Typed confirmation recorded for the next coordinated all-node transaction.", error = null)
         } else {
             _state.value = _state.value.copy(error = "Mesh confirmation did not match.")
         }
@@ -314,6 +314,14 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.value = _state.value.copy(error = "sys.role and sys.mode are observation-only and cannot be changed.")
                 return@launch
             }
+            val meshKeys = changes.keys.filter { it.contains("mesh", true) }
+            if (meshKeys.isNotEmpty() && !meshConfirmed) {
+                pendingMeshConfirmation = meshKeys.sorted().joinToString(",")
+                _state.value = _state.value.copy(error = "Mesh settings affect shared node identity/radio state. Type APPLY MESH CHANGE, confirm, then apply to all nodes.")
+                return@launch
+            }
+            meshConfirmed = false
+            pendingMeshConfirmation = null
             _state.value = _state.value.copy(transactionBusy = true, transactionReport = "Connecting to all nodes and taking encrypted backups…")
             val connected = mutableListOf<TelnetClient>()
             try {
