@@ -122,7 +122,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         val expected = pendingMeshConfirmation
         if (expected != null && typedText == "APPLY MESH CHANGE") {
             meshConfirmed = true
-            _state.value = _state.value.copy(diagnostics = "Mesh change confirmation recorded for keys: $expected. The app still refuses non-coordinated single-node writes.")
+            pendingMeshConfirmation = expected
+            _state.value = _state.value.copy(diagnostics = "Typed confirmation recorded. Mesh-key saves remain blocked until an all-node apply flow exists.")
         } else {
             _state.value = _state.value.copy(error = "Mesh confirmation did not match.")
         }
@@ -150,10 +151,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val meshKeys = expandedChanges.keys.filter { it.contains("mesh", true) || it == "mesh.id" }
                 if (meshKeys.isNotEmpty()) {
                     val required = meshKeys.sorted().joinToString(",")
-                    if (pendingMeshConfirmation != required || !meshConfirmed) {
-                        pendingMeshConfirmation = required
-                        throw IllegalStateException("Mesh keys require coordinated all-node application. Single-node write blocked.")
-                    }
+                    throw IllegalStateException("Mesh keys require coordinated all-node application. This single-node screen will not write mesh credentials.")
                 }
                 val results = mutableListOf<String>()
                 for ((key, value) in expandedChanges) {
