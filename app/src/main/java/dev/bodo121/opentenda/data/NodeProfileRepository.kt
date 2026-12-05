@@ -9,7 +9,8 @@ data class NodeCommandProfile(
     val commitTemplate: String = "cfm commit",
     val reloadCommands: List<String> = emptyList(),
     val volatileKeys: Set<String> = emptySet(),
-    val mainRoleMapping: Map<String, Boolean> = emptyMap()
+    val mainRoleMapping: Map<String, Boolean> = emptyMap(),
+    val templatesVerified: Boolean = false
 )
 
 /** Stores only app-local operational preferences. No router secrets are written here. */
@@ -27,7 +28,8 @@ class NodeProfileRepository(context: Context) {
                 volatileKeys = obj.optJSONArray("volatileKeys").toStringList().toSet(),
                 mainRoleMapping = obj.optJSONObject("mainRoleMapping")?.let { roles ->
                     roles.keys().asSequence().associateWith { roles.optBoolean(it) }
-                }.orEmpty()
+                }.orEmpty(),
+                templatesVerified = obj.optBoolean("templatesVerified", false)
             )
         }.getOrDefault(NodeCommandProfile())
     }
@@ -38,6 +40,7 @@ class NodeProfileRepository(context: Context) {
             .put("commitTemplate", profile.commitTemplate)
             .put("reloadCommands", JSONArray(profile.reloadCommands))
             .put("volatileKeys", JSONArray(profile.volatileKeys.toList()))
+            .put("templatesVerified", profile.templatesVerified)
         val roles = JSONObject()
         profile.mainRoleMapping.forEach { (role, isMain) -> roles.put(role, isMain) }
         obj.put("mainRoleMapping", roles)
