@@ -200,14 +200,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val status = active.execute("uptime; free | grep Mem", 15_000)
             val activeNodeId = _state.value.activeNodeId
             val savedUptime = activeNodeId?.let { profiles.get(it).lastObservedUptimeSeconds }
-            val uptime = Regex("up\\s+(?:(\\d+) days?,\\s*)?(?:(\\d+):(\\d+)|(?:(\\d+) min))")
-                .find(status.output)
-            val currentUptime = uptime?.let { m ->
-                (m.groupValues[1].toLongOrNull() ?: 0L) * 86400 +
-                    (m.groupValues[2].toLongOrNull() ?: 0L) * 3600 +
-                    (m.groupValues[3].toLongOrNull() ?: 0L) * 60 +
-                    (m.groupValues[4].toLongOrNull() ?: 0L) * 60
-            }
+            val currentUptime = parseUptimeSeconds(status.output)
             val rebootDetected = currentUptime != null && (
                 (previousUptimeSeconds != null && currentUptime < previousUptimeSeconds!!) ||
                     (previousUptimeSeconds == null && savedUptime != null && currentUptime < savedUptime)
@@ -726,10 +719,23 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun parseUptimeSeconds(output: String): Long? {
+        val match = Regex("up\\s+(?:(\\d+) days?,\\s*)?(?:(\\d+):(\\d+)|(?:(\\d+) min))").find(output)
+            ?: return null
+        return (match.groupValues[1].toLongOrNull() ?: 0L) * 86400 +
+            (match.groupValues[2].toLongOrNull() ?: 0L) * 3600 +
+            (match.groupValues[3].toLongOrNull() ?: 0L) * 60 +
+            (match.groupValues[4].toLongOrNull() ?: 0L) * 60
+    }
+
     fun reboot() {
         viewModelScope.launch {
             val nodeId = _state.value.activeNodeId ?: return@launch
             val node = nodeDao.getNode(nodeId) ?: return@launch
+            var beforeUptime = previousUptimeSeconds
+            if (beforeUptime == null) {
+                beforeUptime = try { client?.execute("uptime", 5_000)?.output?.let(::parseUptimeSeconds) } catch (_: Exception) { null }
+            }
             _state.value = _state.value.copy(connected = false, status = "Sending reboot and waiting for the node to return…")
             runCatching { client?.execute("reboot", 3_000) }
             client?.close()
@@ -740,13 +746,14 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 val candidate = TelnetClient(node.host, node.port, node.username, vault.get(nodeId).orEmpty(), connectTimeoutMs = 2_500, loginTimeoutMs = 3_000)
                 try {
                     val probe = candidate.execute("uptime", 5_000)
-                    if (probe.exitCode == 0) {
+                    val probedUptime = parseUptimeSeconds(probe.output)
+                    if (probe.exitCode == 0 && (beforeUptime == null || probedUptime == null || probedUptime < beforeUptime)) {
                         val config = candidate.execute("cfm get '.*'", 25_000)
                         check(config.exitCode == 0) { "Router shell returned but cfm is not ready" }
                         recovered = candidate
                         break
                     }
-                    lastError = probe.output
+                    lastError = if (beforeUptime != null && probedUptime != null && probedUptime >= beforeUptime) "Router has not restarted yet" else probe.output
                 } catch (e: Exception) {
                     lastError = e.message ?: "Connection failed"
                     candidate.close()
