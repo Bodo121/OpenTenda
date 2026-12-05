@@ -256,7 +256,8 @@ private fun SetupScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
         OutlinedTextField(reloadCommands, { reloadCommands = it }, Modifier.fillMaxWidth().height(120.dp), label = { Text("Reload commands (one per line)") })
         Button(onClick = { vm.saveCommandSettings(setTemplate, commitTemplate, reloadCommands.lines()) }) { Text("Save templates") }
         Button(onClick = vm::testApplyCandidates) { Text("Test unverified apply candidates") }
-        Button(onClick = vm::testPersistence) { Text("Persistence test") }
+        Button(onClick = vm::testPersistence) { Text("Arm persistence test for saved keys") }
+        Button(onClick = vm::verifyPersistenceAfterReconnect) { Text("Verify persistence after reconnect") }
         Text("Do not treat candidate commands as confirmed until the node's behavior is observed.")
     }
 }
