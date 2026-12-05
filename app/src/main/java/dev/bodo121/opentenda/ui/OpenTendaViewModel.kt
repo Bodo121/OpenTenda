@@ -37,6 +37,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     private val backupDao = database.backups()
     private var client: TelnetClient? = null
     private val profiles = NodeProfileRepository(application)
+    private val schema = SchemaRepository(application)
     private var setTemplate = "cfm set {k} {v}"
     private var commitTemplate = "cfm commit"
     private var reloadCommands = emptyList<String>()
@@ -133,8 +134,16 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     nodeId = nodeId,
                     encryptedConfig = BackupCipher.encrypt(full.output)
                 ))
+                val expandedChanges = schema.expandChanges(changes, ConfigParser.parse(full.output))
+                val dangerKeys = expandedChanges.keys.filter(schema::isDangerous)
+                if (dangerKeys.any { it.contains("mesh", true) || it == "mesh.id" }) {
+                    val typed = dangerKeys.joinToString(",")
+                    if (!changes.values.any { it == "APPLY MESH CHANGE: $typed" }) {
+                        throw IllegalStateException("Mesh identity/credential changes require a separate all-node typed confirmation. No values were written.")
+                    }
+                }
                 val results = mutableListOf<String>()
-                for ((key, value) in changes) {
+                for ((key, value) in expandedChanges) {
                     val command = setTemplate.replace("{k}", ConfigParser.shellQuote(key)).replace("{v}", ConfigParser.shellQuote(value))
                     val set = active.execute(command)
                     val read = active.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000)
@@ -146,7 +155,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     val result = active.execute(command, 40_000)
                     "reload $command: exit ${result.exitCode}"
                 } else emptyList()
-                lastChangedForPersistence = changes
+                lastChangedForPersistence = expandedChanges
                 _state.value = _state.value.copy(
                     pending = emptyMap(),
                     lastBackupId = backupId,
