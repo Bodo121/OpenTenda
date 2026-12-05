@@ -255,12 +255,60 @@ private fun SettingRow(key: String, original: String, edited: String, meta: dev.
                     label = { Text("Value" + (meta.minimum?.let { " · min " + it } ?: "") + (meta.maximum?.let { " · max " + it } ?: "")) }
                 )
             }
+            dev.bodo121.opentenda.data.VirtualServerRule.parse(edited) != null ->
+                VirtualServerEditor(edited, onChange)
+            dev.bodo121.opentenda.data.StaticDhcpEntry.parse(edited) != null ->
+                StaticDhcpEditor(edited, onChange)
+            dev.bodo121.opentenda.data.ClientRemark.parse(edited) != null ->
+                ClientRemarkEditor(edited, onChange)
             meta.type.equals("structured", true) || original.contains(';') || original.contains('\t') ->
                 StructuredValueEditor(edited, onChange)
             else -> OutlinedTextField(value = edited, onValueChange = onChange, modifier = Modifier.fillMaxWidth(),
                 singleLine = true, label = { Text("Value") })
         }
         Divider()
+    }
+}
+
+@Composable
+private fun VirtualServerEditor(raw: String, onChange: (String) -> Unit) {
+    val rule = dev.bodo121.opentenda.data.VirtualServerRule.parse(raw) ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            Text("Enabled")
+            Spacer(Modifier.weight(1f))
+            Switch(checked = rule.enabled == "1" || rule.enabled.equals("on", true),
+                onCheckedChange = { onChange(rule.copy(enabled = if (it) "1" else "0").encode()) })
+        }
+        OutlinedTextField(rule.externalPorts, { onChange(rule.copy(externalPorts = it).encode()) }, Modifier.fillMaxWidth(), label = { Text("External port(s)") })
+        OutlinedTextField(rule.internalPorts, { onChange(rule.copy(internalPorts = it).encode()) }, Modifier.fillMaxWidth(), label = { Text("Internal port(s)") })
+        OutlinedTextField(rule.address, { onChange(rule.copy(address = it).encode()) }, Modifier.fillMaxWidth(), label = { Text("Destination LAN IP") })
+        OutlinedTextField(rule.protocol, { onChange(rule.copy(protocol = it).encode()) }, Modifier.fillMaxWidth(), label = { Text("Protocol") })
+        OutlinedTextField(rule.name, { onChange(rule.copy(name = it).encode()) }, Modifier.fillMaxWidth(), label = { Text("Rule name") })
+    }
+}
+
+@Composable
+private fun StaticDhcpEditor(raw: String, onChange: (String) -> Unit) {
+    val entry = dev.bodo121.opentenda.data.StaticDhcpEntry.parse(raw) ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            Text("Reservation enabled")
+            Spacer(Modifier.weight(1f))
+            Switch(checked = entry.enabled == "1" || entry.enabled.equals("on", true),
+                onCheckedChange = { onChange(entry.copy(enabled = if (it) "1" else "0").encode()) })
+        }
+        OutlinedTextField(entry.mac, { onChange(entry.copy(mac = it).encode()) }, Modifier.fillMaxWidth(), label = { Text("MAC address") })
+        OutlinedTextField(entry.ip, { onChange(entry.copy(ip = it).encode()) }, Modifier.fillMaxWidth(), label = { Text("Reserved IPv4 address") })
+    }
+}
+
+@Composable
+private fun ClientRemarkEditor(raw: String, onChange: (String) -> Unit) {
+    val remark = dev.bodo121.opentenda.data.ClientRemark.parse(raw) ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedTextField(remark.mac, {}, Modifier.fillMaxWidth(), readOnly = true, label = { Text("Client MAC") })
+        OutlinedTextField(remark.name, { onChange(remark.copy(name = it).encode()) }, Modifier.fillMaxWidth(), label = { Text("Device remark") })
     }
 }
 
