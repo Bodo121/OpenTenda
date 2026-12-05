@@ -166,6 +166,7 @@ class TelnetClient(
                 }
                 252, 254 -> i = (i + 3).coerceAtMost(combined.size) // WONT / DONT
                 250 -> { // subnegotiation through IAC SE
+                    val subStart = i
                     i += 2
                     var foundEnd = false
                     while (i + 1 < combined.size) {
@@ -178,7 +179,7 @@ class TelnetClient(
                     }
                     if (!foundEnd) {
                         // Retain the whole subnegotiation so its terminator can arrive in a later TCP packet.
-                        pendingIac = combined.copyOfRange(i - (i - 2).coerceAtLeast(0), combined.size)
+                        pendingIac = combined.copyOfRange(subStart, combined.size)
                         break
                     }
                 }
