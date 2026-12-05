@@ -39,7 +39,9 @@ data class OpenTendaState(
     val transactionBusy: Boolean = false,
     val discoveredNodes: List<DiscoveredNode> = emptyList(),
     val scanningNodes: Boolean = false,
-    val meshConfirmationRequired: Boolean = false
+    val meshConfirmationRequired: Boolean = false,
+    val mainNodeCandidates: List<ScoredNode> = emptyList(),
+    val detectingMainNode: Boolean = false
 )
 
 class OpenTendaViewModel(application: Application) : AndroidViewModel(application) {
@@ -69,6 +71,62 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             nodeDao.observeNodes().collect { nodes ->
                 _state.value = _state.value.copy(nodes = nodes)
                 if (_state.value.activeNodeId == null && nodes.isNotEmpty()) selectNode(nodes.first().id)
+            }
+        }
+    }
+
+    fun detectMainNodeCandidates() {
+        viewModelScope.launch {
+            val nodes = nodeDao.observeNodes().first()
+            _state.value = _state.value.copy(detectingMainNode = true, mainNodeCandidates = emptyList())
+            try {
+                val observations = nodes.mapNotNull { node ->
+                    val password = vault.get(node.id) ?: return@mapNotNull null
+                    val telnet = TelnetClient(node.host, node.port, node.username, password)
+                    try {
+                        val configResult = telnet.execute("cfm get '.*'", 35_000)
+                        val runtime = telnet.execute(
+                            "ps; route -n; ifconfig; brctl showstp br0 2>/dev/null; cat /proc/wlan0/mesh_pathsel_routetable 2>/dev/null",
+                            25_000
+                        )
+                        val config = ConfigParser.parse(configResult.output)
+                        val routeLines = runtime.output.lines().filter { it.trim().startsWith("0.0.0.0") }
+                        val gateway = routeLines.firstOrNull()?.trim()?.split(Regex("\\s+"))?.getOrNull(1)
+                        val bridgePriority = Regex("(?i)priority\\s+(\\d+)").find(runtime.output)?.groupValues?.get(1)?.toIntOrNull()
+                        val hops = runtime.output.lines().count { line ->
+                            line.contains("mesh", true) && Regex("\\b[1-9]\\d*\\b").containsMatchIn(line)
+                        }.takeIf { it > 0 }
+                        val wiredPeers = runtime.output.lines().count { it.contains("wired", true) || it.contains("ethernet", true) }
+                        val evidence = NodeEvidence(
+                            nodeId = node.id,
+                            role = config["sys.role"],
+                            mode = config["sys.mode"],
+                            meshHopCount = hops,
+                            wiredPeerCount = wiredPeers.takeIf { it > 0 },
+                            bridgePriority = bridgePriority,
+                            hasDhcpServer = Regex("(?i)\\b(udhcpd|dnsmasq)\\b").containsMatchIn(runtime.output),
+                            hasDhcpClient = Regex("(?i)\\budhcpc\\b").containsMatchIn(runtime.output),
+                            hasPann = Regex("(?i)\\bpann\\b").containsMatchIn(runtime.output),
+                            wanOnline = config.any { (key, value) -> key.contains("wan", true) && value.contains(Regex("(?i)connected|online|up")) },
+                            wanInterfaceUp = Regex("(?i)(eth0|wan0).*\\bUP\\b|\\bUP\\b.*(eth0|wan0)").containsMatchIn(runtime.output)
+                        )
+                        Triple(node, evidence, gateway)
+                    } finally {
+                        telnet.close()
+                    }
+                }
+                val gateways = observations.mapNotNull { it.third }.toSet()
+                val ranked = MainNodeDetector.rank(observations.map { (node, evidence, _) ->
+                    evidence.copy(isDefaultGatewayForOtherNodes = node.host in gateways)
+                })
+                _state.value = _state.value.copy(
+                    detectingMainNode = false,
+                    mainNodeCandidates = ranked,
+                    diagnostics = if (ranked.isEmpty()) "No nodes could be inspected." else
+                        "Heuristic ranking only. Review evidence and manually designate the main node."
+                )
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(detectingMainNode = false, error = "Main-node detection failed: ${e.message}")
             }
         }
     }
