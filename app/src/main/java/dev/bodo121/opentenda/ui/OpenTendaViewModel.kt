@@ -198,6 +198,8 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         val active = client ?: return
         try {
             val status = active.execute("uptime; free | grep Mem", 15_000)
+            val activeNodeId = _state.value.activeNodeId
+            val savedUptime = activeNodeId?.let { profiles.get(it).lastObservedUptimeSeconds }
             val uptime = Regex("up\\s+(?:(\\d+) days?,\\s*)?(?:(\\d+):(\\d+)|(?:(\\d+) min))")
                 .find(status.output)
             val currentUptime = uptime?.let { m ->
@@ -206,7 +208,10 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     (m.groupValues[3].toLongOrNull() ?: 0L) * 60 +
                     (m.groupValues[4].toLongOrNull() ?: 0L) * 60
             }
-            val rebootDetected = currentUptime != null && previousUptimeSeconds != null && currentUptime < previousUptimeSeconds!!
+            val rebootDetected = currentUptime != null && (
+                (previousUptimeSeconds != null && currentUptime < previousUptimeSeconds!!) ||
+                    (previousUptimeSeconds == null && savedUptime != null && currentUptime < savedUptime)
+                )
             val config = active.execute("cfm get '.*'", 40_000)
             if (config.exitCode != 0) throw IllegalStateException(config.output)
             var parsedConfig = ConfigParser.parse(config.output)
@@ -250,7 +255,13 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val formattedInterfaces = interfaceRows.joinToString("\n") { row ->
                 "${row.name}: RX ${InterfaceMonitorParser.formatBytes(row.rxBytes)} (${row.rxPackets} packets, ${row.rxErrors} errors) | TX ${InterfaceMonitorParser.formatBytes(row.txBytes)} (${row.txPackets} packets, ${row.txErrors} errors)"
             }
-            if (currentUptime != null) previousUptimeSeconds = currentUptime
+            if (currentUptime != null) {
+                previousUptimeSeconds = currentUptime
+                activeNodeId?.let { id ->
+                    val profile = profiles.get(id)
+                    profiles.save(id, profile.copy(lastObservedUptimeSeconds = currentUptime))
+                }
+            }
             _state.value = _state.value.copy(
                 connected = true,
                 config = parsedConfig,
@@ -782,6 +793,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 error = null
             )
             previousUptimeSeconds = null
+            profiles.save(nodeId, profiles.get(nodeId).copy(lastObservedUptimeSeconds = null))
             if (rebootExpectedValues.isNotEmpty() || profiles.get(nodeId).recoveryValues.isNotEmpty()) verifyPersistenceAfterReconnect()
             startMonitoring()
         }
