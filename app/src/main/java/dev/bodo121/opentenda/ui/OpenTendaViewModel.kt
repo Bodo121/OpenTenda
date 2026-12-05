@@ -36,6 +36,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     private val nodeDao = database.nodes()
     private val backupDao = database.backups()
     private var client: TelnetClient? = null
+    private val profiles = NodeProfileRepository(application)
     private var setTemplate = "cfm set {k} {v}"
     private var commitTemplate = "cfm commit"
     private var reloadCommands = emptyList<String>()
@@ -63,6 +64,10 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val node = nodeDao.getNode(id) ?: return@launch
             client?.close()
+            val profile = profiles.get(id)
+            setTemplate = profile.setTemplate
+            commitTemplate = profile.commitTemplate
+            reloadCommands = profile.reloadCommands
             client = TelnetClient(node.host, node.port, node.username, vault.get(id).orEmpty())
             _state.value = _state.value.copy(activeNodeId = id, connected = false, config = emptyMap(), pending = emptyMap(), error = null, showSecrets = false)
             refresh()
@@ -222,7 +227,12 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         setTemplate = set
         commitTemplate = commit
         reloadCommands = reload.filter(String::isNotBlank).filterNot { it.contains('\n') || it.contains('\r') }
-        _state.value = _state.value.copy(diagnostics = "Command templates saved for this app session.")
+        _state.value.activeNodeId?.let { nodeId ->
+            profiles.save(nodeId, profiles.get(nodeId).copy(
+                setTemplate = setTemplate, commitTemplate = commitTemplate, reloadCommands = reloadCommands
+            ))
+        }
+        _state.value = _state.value.copy(diagnostics = "Command templates saved for this node.")
     }
 
     fun testApplyCandidates() {
