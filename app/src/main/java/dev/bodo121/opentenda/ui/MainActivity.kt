@@ -244,6 +244,15 @@ private fun ToolsScreen(state: OpenTendaState, vm: OpenTendaViewModel) {
         OutlinedTextField(bootCommand, { bootCommand = it }, Modifier.fillMaxWidth(), label = { Text("Apply command") })
         OutlinedTextField(undoCommand, { undoCommand = it }, Modifier.fillMaxWidth(), label = { Text("Undo command") })
         Button(onClick = { vm.saveBootProfile(bootCommand, undoCommand, bootLabel); bootCommand = ""; undoCommand = "" }) { Text("Save volatile boot command") }
+        state.bootProfile.forEachIndexed { index, item ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(10.dp)) {
+                    Text(item.label)
+                    Text(item.command)
+                    TextButton(onClick = { vm.runBootProfileUndo(index) }) { Text("Undo and remove") }
+                }
+            }
+        }
         state.diagnostics?.let { Text(it) }
         Text("Experimental boot hooks are unverified. Never write directly to /dev/mtd* or run firmware tools.")
     }
