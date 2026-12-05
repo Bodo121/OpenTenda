@@ -39,6 +39,7 @@ class TelnetClient(
     private var input: InputStream? = null
     private var output: OutputStream? = null
     private val sequence = AtomicLong()
+    @Volatile private var connectionStage: String = "TCP connect"
 
     suspend fun execute(command: String, timeoutMs: Long = 25_000): CommandResult = mutex.withLock {
         require('\n' !in command && '\r' !in command) { "Commands must be a single shell line" }
@@ -47,7 +48,9 @@ class TelnetClient(
         var last: Throwable? = null
         for (attempt in 0..1) {
             try {
+                connectionStage = "TCP connect"
                 ensureConnected()
+                connectionStage = "shell command"
                 drain(80)
                 val token = randomToken() + sequence.incrementAndGet().toString(16)
                 val start = "S$token"
@@ -62,7 +65,7 @@ class TelnetClient(
             } catch (e: Throwable) {
                 last = e
                 closeSocket()
-                if (attempt == 1) throw TelnetException("Telnet command failed: ${e.message}", e)
+                if (attempt == 1) throw TelnetException("Telnet $connectionStage failed for $host:$port: ${e.message}", e)
             }
         }
         throw TelnetException("Telnet command failed", last)
@@ -75,11 +78,13 @@ class TelnetClient(
         closeSocket()
         val s = Socket()
         s.tcpNoDelay = true
+        connectionStage = "TCP connect"
         s.connect(InetSocketAddress(host, port), connectTimeoutMs)
         s.soTimeout = 500
         socket = s
         input = s.getInputStream()
         output = s.getOutputStream()
+        connectionStage = "login"
         login()
     }
 
@@ -226,7 +231,7 @@ class TelnetClient(
 
     private fun writeLine(value: String) {
         output!!.write(value.toByteArray(Charsets.UTF_8))
-        output!!.write(byteArrayOf(10))
+        output!!.write(byteArrayOf(13, 10))
         output!!.flush()
     }
 
