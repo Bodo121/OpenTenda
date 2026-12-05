@@ -117,20 +117,14 @@ class TelnetClient(
         withContext(Dispatchers.IO) {
             val data = StringBuilder()
             val deadline = System.nanoTime() + timeoutMs * 1_000_000
-            val startLine = Regex("(?m)^" + Regex.escape(start) + "\\r?$")
-            val endLine = Regex("(?m)^" + Regex.escape(endPrefix) + "(\\d+)\\r?$")
             while (System.nanoTime() < deadline) {
                 val chunk = try { readAvailable(700) } catch (_: SocketTimeoutException) { ByteArray(0) }
                 if (chunk.isNotEmpty()) data.append(chunk.toString(Charsets.UTF_8).replace("\r", ""))
-                val end = endLine.find(data)
-                if (end != null) {
-                    val begin = startLine.find(data)
-                    val bodyStart = begin?.range?.last?.plus(1)?.let { if (data.getOrNull(it) == '\n') it + 1 else it } ?: 0
-                    val body = data.substring(bodyStart, end.range.first).trimEnd('\n')
-                    return@withContext CommandResult(end.groupValues[1].toIntOrNull() ?: -1, body)
-                }
+                val parsed = ShellMarkerParser.parse(data.toString(), start, endPrefix)
+                if (parsed != null) return@withContext CommandResult(parsed.exitCode, parsed.output)
             }
-            CommandResult(-1, data.toString() + "\n[timed out]", timedOut = true)
+            val timeout = ShellMarkerParser.timeout(data.toString())
+            CommandResult(timeout.exitCode, timeout.output, timedOut = true)
         }
 
     private fun readAvailable(timeoutMs: Int): ByteArray {
