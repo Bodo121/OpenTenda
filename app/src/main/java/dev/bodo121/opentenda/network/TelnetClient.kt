@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.InputStream
@@ -55,10 +56,13 @@ class TelnetClient(
                 val token = randomToken() + sequence.incrementAndGet().toString(16)
                 val start = "S$token"
                 val endPrefix = "E$token"
-                val wrapped = "echo $start; $command; r=\$?; echo; echo ${endPrefix}\$r\n"
+                val wrapped = "echo $start; $command; r=\$?; echo; echo ${endPrefix}\$r\r\n"
                 output!!.write(wrapped.toByteArray(Charsets.UTF_8))
                 output!!.flush()
                 return@withLock readCommand(start, endPrefix, timeoutMs)
+            } catch (e: CancellationException) {
+                closeSocket()
+                throw e
             } catch (e: TelnetAuthenticationException) {
                 closeSocket()
                 throw e
