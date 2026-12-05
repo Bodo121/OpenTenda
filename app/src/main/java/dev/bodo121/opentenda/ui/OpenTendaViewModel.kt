@@ -751,7 +751,24 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             client?.close()
             client = recoveredClient
             val config = recoveredClient.execute("cfm get '.*'", 25_000)
-            val values = ConfigParser.parse(config.output)
+            var values = ConfigParser.parse(config.output)
+            val nodeProfile = profiles.get(nodeId)
+            val recovery = if (nodeProfile.templatesVerified) nodeProfile.recoveryValues.map { (key, value) ->
+                if (values[key] == value) "$key: already persisted" else {
+                    val command = nodeProfile.setTemplate.replace("{k}", ConfigParser.shellQuote(key))
+                        .replace("{v}", ConfigParser.shellQuote(value))
+                    val set = recoveredClient.execute(command, 20_000)
+                    val read = recoveredClient.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000)
+                    val actual = ConfigParser.parse(read.output)[key] ?: read.output.trim()
+                    "$key: ${if (set.exitCode == 0 && actual == value) "reapplied" else "REAPPLY FAILED"}"
+                }
+            } else emptyList()
+            if (recovery.any { it.endsWith("reapplied") }) {
+                if (nodeProfile.commitTemplate.isNotBlank()) recoveredClient.execute(nodeProfile.commitTemplate, 30_000)
+                nodeProfile.reloadCommands.forEach { recoveredClient.execute(it, 40_000) }
+                val refreshed = recoveredClient.execute("cfm get '.*'", 40_000)
+                if (refreshed.exitCode == 0) values = ConfigParser.parse(refreshed.output)
+            }
             val profile = bootProfiles.get(nodeId)
             val replay = profile.map { item ->
                 val result = runCatching { recoveredClient.execute(item.command, 20_000) }
@@ -761,7 +778,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                 connected = true,
                 config = values,
                 bootProfile = profile,
-                status = "Router recovered automatically.\n" + replay.joinToString("\n"),
+                status = "Router recovered automatically.\n" + recovery.joinToString("\n") + replay.joinToString("\n", prefix = if (replay.isEmpty()) "" else "\nBoot profile replay:\n"),
                 error = null
             )
             previousUptimeSeconds = null
