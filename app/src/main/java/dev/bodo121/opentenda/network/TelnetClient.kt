@@ -104,10 +104,10 @@ class TelnetClient(
                     sentPassword = true
                     transcript.clear()
                 }
-                Regex("[#$>]\\s*$").containsMatchIn(transcript.toString()) -> return@withContext
                 transcript.contains("Login incorrect", ignoreCase = true) ||
                     transcript.contains("authentication failed", ignoreCase = true) ->
                     throw TelnetAuthenticationException("Router rejected the credentials")
+                Regex("[#$>]\\s*$").containsMatchIn(transcript.toString()) -> return@withContext
             }
         }
         throw TelnetException("Timed out waiting for router shell prompt")
@@ -147,37 +147,40 @@ class TelnetClient(
     }
 
     /** Strip IAC commands and refuse WILL/DO options. */
+    private var pendingIac = ByteArray(0)
+
     private fun filterTelnet(bytes: ByteArray): ByteArray {
+        val combined = pendingIac + bytes
         val visible = ByteArrayOutputStream()
         var i = 0
-        while (i < bytes.size) {
-            val b = bytes[i].toInt() and 0xff
+        while (i < combined.size) {
+            val b = combined[i].toInt() and 0xff
             if (b != 255) {
                 visible.write(b)
                 i++
                 continue
             }
-            if (i + 1 >= bytes.size) break
-            val command = bytes[i + 1].toInt() and 0xff
+            if (i + 1 >= combined.size) { pendingIac = combined.copyOfRange(i, combined.size); break }
+            val command = combined[i + 1].toInt() and 0xff
             when (command) {
                 251, 253 -> { // WILL / DO -> DONT / WONT
-                    if (i + 2 < bytes.size) {
-                        output?.write(byteArrayOf(255.toByte(), (if (command == 251) 254 else 252).toByte(), bytes[i + 2]))
+                    if (i + 2 < combined.size) {
+                        output?.write(byteArrayOf(255.toByte(), (if (command == 251) 254 else 252).toByte(), combined[i + 2]))
                         output?.flush()
                         i += 3
-                    } else break
+                    } else { pendingIac = combined.copyOfRange(i, combined.size); break }
                 }
-                252, 254 -> i = (i + 3).coerceAtMost(bytes.size) // WONT / DONT
+                252, 254 -> i = (i + 3).coerceAtMost(combined.size) // WONT / DONT
                 250 -> { // subnegotiation through IAC SE
                     i += 2
                     while (i + 1 < bytes.size) {
-                        if ((bytes[i].toInt() and 0xff) == 255 && (bytes[i + 1].toInt() and 0xff) == 240) {
+                        if ((combined[i].toInt() and 0xff) == 255 && (combined[i + 1].toInt() and 0xff) == 240) {
                             i += 2
                             break
                         }
                         i++
                     }
-                    if (i >= bytes.size) break
+                    if (i >= combined.size) { pendingIac = combined.copyOfRange(combined.size, combined.size); break }
                 }
                 255 -> { visible.write(255); i += 2 }
                 else -> i += 2
@@ -201,6 +204,7 @@ class TelnetClient(
     }
 
     private fun closeSocket() {
+        pendingIac = ByteArray(0)
         try { socket?.close() } catch (_: Exception) { }
         socket = null
         input = null
