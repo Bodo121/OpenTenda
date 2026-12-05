@@ -38,7 +38,8 @@ data class OpenTendaState(
     val transactionReport: String? = null,
     val transactionBusy: Boolean = false,
     val discoveredNodes: List<DiscoveredNode> = emptyList(),
-    val scanningNodes: Boolean = false
+    val scanningNodes: Boolean = false,
+    val meshConfirmationRequired: Boolean = false
 )
 
 class OpenTendaViewModel(application: Application) : AndroidViewModel(application) {
@@ -215,7 +216,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
         if (expected != null && typedText == "APPLY MESH CHANGE") {
             meshConfirmed = true
             pendingMeshConfirmation = expected
-            _state.value = _state.value.copy(diagnostics = "Typed confirmation recorded for the next coordinated all-node transaction.", error = null)
+            _state.value = _state.value.copy(meshConfirmationRequired = false, diagnostics = "Typed confirmation recorded for the next coordinated all-node transaction.", error = null)
         } else {
             _state.value = _state.value.copy(error = "Mesh confirmation did not match.")
         }
@@ -317,7 +318,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             val meshKeys = changes.keys.filter { it.contains("mesh", true) }
             if (meshKeys.isNotEmpty() && !meshConfirmed) {
                 pendingMeshConfirmation = meshKeys.sorted().joinToString(",")
-                _state.value = _state.value.copy(error = "Mesh settings affect shared node identity/radio state. Type APPLY MESH CHANGE, confirm, then apply to all nodes.")
+                _state.value = _state.value.copy(meshConfirmationRequired = true, error = "Mesh settings affect shared node identity/radio state. Confirm before applying to all nodes.")
                 return@launch
             }
             meshConfirmed = false
