@@ -142,6 +142,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
                     val result = active.execute(command, 40_000)
                     "reload $command: exit ${result.exitCode}"
                 } else emptyList()
+                lastChangedForPersistence = changes
                 _state.value = _state.value.copy(
                     pending = emptyMap(),
                     lastBackupId = backupId,
@@ -257,7 +258,34 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun testPersistence() {
-        _state.value = _state.value.copy(diagnostics = "Persistence test is staged but not automated yet. Save changes, record the values, reboot from the confirmation dialog, reconnect, then read each key to compare.")
+        if (lastChangedForPersistence.isEmpty()) {
+            _state.value = _state.value.copy(error = "Save at least one key before starting a persistence test.")
+            return
+        }
+        val expected = lastChangedForPersistence
+        _state.value = _state.value.copy(diagnostics = "Persistence test armed for ${expected.size} key(s). Confirm the reboot button; after the node reconnects, run the test again to compare recorded values.")
+    }
+
+    fun verifyPersistenceAfterReconnect() {
+        viewModelScope.launch {
+            val active = client ?: return@launch
+            val expected = lastChangedForPersistence
+            if (expected.isEmpty()) {
+                _state.value = _state.value.copy(error = "No saved key changes are queued for comparison.")
+                return@launch
+            }
+            val results = expected.map { (key, value) ->
+                val output = active.execute("cfm get ${ConfigParser.shellQuote("^$key$")}", 15_000).output
+                val actual = ConfigParser.parse(output)[key] ?: output.trim().takeIf { it.isNotEmpty() && '=' !in it }
+                val survived = actual == value
+                if (!survived) {
+                    _state.value.activeNodeId?.let { profiles.markVolatile(it, key) }
+                }
+                "${if (survived) "PERSISTED" else "VOLATILE / MISMATCH"} $key"
+            }
+            _state.value = _state.value.copy(diagnostics = results.joinToString("\\n"))
+            lastChangedForPersistence = emptyMap()
+        }
     }
 
     fun reboot() {
@@ -265,7 +293,7 @@ class OpenTendaViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 client?.execute("reboot", 3_000)
                 client?.close()
-                _state.value = _state.value.copy(connected = false, status = "Reboot command sent.")
+                _state.value = _state.value.copy(connected = false, status = "Reboot command sent. Reconnect after the node returns, then run Verify persistence.")
             } catch (e: Exception) {
                 _state.value = _state.value.copy(status = "Connection closed during reboot: ${e.message}", connected = false)
             }
