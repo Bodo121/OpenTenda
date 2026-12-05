@@ -11,10 +11,15 @@ OpenTenda is an unofficial, open-source Android app for administering Tenda mesh
 - Android Keystore-backed encryption for backup content and EncryptedSharedPreferences for Telnet passwords.
 - Raw TCP Telnet client with IAC option refusal, login prompts, serialized commands, marker-based output framing, timeout and reconnect handling.
 - `cfm get` parser, dynamic key type inference, secret-key discovery, defensive list parsers and main-node evidence scoring.
-- Dashboard, live key editor, masked credential listing, console, diagnostics shortcuts and first-run syntax/apply command controls.
+- Dashboard, schema-driven categorized advanced key editor (toggle/select/range-checked number/structured fields), masked credential listing, console and diagnostics.
+- LAN TCP/23 discovery, manual main-node designation and 10-second `/proc/net/dev` interface/route/bridge monitoring.
+- Multi-node two-phase apply: preflight snapshots on every node, satellite-first staging, per-key read-back verification, commit/reload only after all nodes verify, and automatic best-effort rollback on any failure.
+- Single-node writes use the same verified transaction/rollback engine. Encrypted pre-change backups can be restored with another pre-restore snapshot.
+- Reboot-and-recover reconnects for up to three minutes, reloads configuration, replays explicitly saved volatile commands and verifies armed persistence checks.
+- Biometric/device-credential protected secret reveal and Android Keystore-backed encrypted backup/credential storage.
 - GitHub Actions debug APK build/test/lint and tag release workflow.
 
-Some advanced operations remain research items, not proven firmware behaviors. The source and UI intentionally label unknown `cfm set` syntax, commit/apply commands, persistence, `sys.role` mapping and boot hooks as unverified. Read [docs/KEYS.md](docs/KEYS.md).
+The multi-node coordinator is best-effort rather than a router-supported distributed transaction: if a node loses power or connectivity during rollback, inspect every node and use its encrypted pre-operation backup. Interface paths and firmware command templates are device-dependent. Some advanced operations remain research items, not proven firmware behaviors. The source and UI intentionally label unknown `cfm set` syntax, commit/apply commands, persistence, `sys.role` mapping and boot hooks as unverified. Read [docs/KEYS.md](docs/KEYS.md).
 
 ## Requirements
 
@@ -79,7 +84,7 @@ The scorer combines gateway, DHCP process, WAN, bridge priority, wired mesh peer
 
 ## GitHub Actions releases
 
-Pushes and pull requests targeting `main` run JDK 17, Gradle tests, debug assembly and lint. The debug APK is uploaded as a workflow artifact.
+Pushes to `main` and `implement/opentenda-android`, and pull requests targeting `main`, run JDK 17, Gradle tests, debug assembly and lint. The workflow uploads the debug APK as `opentenda-debug-apk`. The debug APK is uploaded as a workflow artifact.
 
 Pushing a tag like `v0.1.0` additionally builds a release APK and publishes a GitHub Release. Release signing is optional. To sign releases, add all four repository Actions secrets:
 
