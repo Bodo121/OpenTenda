@@ -163,12 +163,22 @@ private fun AddNodeDialog(onDismiss: () -> Unit, onSave: (String, String, String
 @Composable
 private fun SettingsScreen(state: OpenTendaState, vm: OpenTendaViewModel, activity: FragmentActivity) {
     var filter by remember { mutableStateOf("") }
+    var meshConfirmation by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), label = { Text("Filter all live keys") })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = vm::previewChanges, enabled = state.pending.isNotEmpty()) { Text("Preview diff") }
             Button(onClick = vm::saveChanges, enabled = state.pending.isNotEmpty()) { Text("Save + verify + rollback") }
             Button(onClick = vm::applyChangesToAllNodes, enabled = state.pending.isNotEmpty() && !state.transactionBusy) { Text("Apply to all nodes") }
+        }
+        if (state.meshConfirmationRequired) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Coordinated mesh change confirmation", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(meshConfirmation, { meshConfirmation = it }, Modifier.fillMaxWidth(), label = { Text("Type APPLY MESH CHANGE") })
+                    Button(onClick = { vm.confirmMeshOperation(meshConfirmation); meshConfirmation = "" }) { Text("Confirm mesh operation") }
+                }
+            }
         }
         state.transactionReport?.let { Card(Modifier.fillMaxWidth()) { Text(it, Modifier.padding(10.dp)) } }
         val grouped = state.config.entries.filter { it.key.contains(filter, true) }.groupBy { settingCategory(it.key) }.toSortedMap()
