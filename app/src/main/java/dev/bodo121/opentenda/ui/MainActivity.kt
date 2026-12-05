@@ -19,6 +19,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -32,6 +34,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -118,7 +122,11 @@ private fun NodesScreen(state: OpenTendaState, vm: OpenTendaViewModel, add: () -
         }
         if (state.nodes.isEmpty()) Text("No nodes yet. Add a router IP and Telnet credentials to begin.")
         state.status?.let { Card { Text(it, Modifier.padding(12.dp)) } }
-        Text("Local LAN only. Connect the phone to the same network as the router.")
+        state.monitorOutput?.let { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+            Text("Live interface & network monitor", style = MaterialTheme.typography.titleMedium)
+            Text(it)
+        } } }
+        Text("Monitoring refreshes every 10 seconds while a node is selected. Local LAN only.")
     }
 }
 
@@ -148,16 +156,19 @@ private fun SettingsScreen(state: OpenTendaState, vm: OpenTendaViewModel, activi
         OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), label = { Text("Filter all live keys") })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = vm::previewChanges, enabled = state.pending.isNotEmpty()) { Text("Preview diff") }
-            Button(onClick = vm::saveChanges, enabled = state.pending.isNotEmpty()) { Text("Save changes") }
-            Button(onClick = { vm.saveChanges(commit = true) }, enabled = state.pending.isNotEmpty()) { Text("Save + commit") }
+            Button(onClick = vm::saveChanges, enabled = state.pending.isNotEmpty()) { Text("Save + verify + rollback") }
+            Button(onClick = vm::applyChangesToAllNodes, enabled = state.pending.isNotEmpty() && !state.transactionBusy) { Text("Apply to all nodes") }
         }
+        state.transactionReport?.let { Card(Modifier.fillMaxWidth()) { Text(it, Modifier.padding(10.dp)) } }
+        val grouped = state.config.entries.filter { it.key.contains(filter, true) }.groupBy { settingCategory(it.key) }.toSortedMap()
         LazyColumn {
-            items(state.config.entries.filter { it.key.contains(filter, true) }.sortedBy { it.key }) { (key, value) ->
-                val secret = ConfigParser.secretKeys(mapOf(key to value)).isNotEmpty()
-                if (secret && !state.showSecrets) {
-                    SettingRow(key, "••••••••", "••••••••", { })
-                } else {
-                    SettingRow(key, value, state.pending[key] ?: value, { vm.setPending(key, it) })
+            grouped.forEach { (category, entries) ->
+                item { Text(category, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) }
+                items(entries.sortedBy { it.key }) { (key, value) ->
+                    val secret = ConfigParser.secretKeys(mapOf(key to value)).isNotEmpty()
+                    val meta = vm.metadataFor(key, value)
+                    if (secret && !state.showSecrets) SettingRow(key, "••••••••", "••••••••", meta) { }
+                    else SettingRow(key, value, state.pending[key] ?: value, meta) { vm.setPending(key, it) }
                 }
             }
         }
@@ -168,12 +179,16 @@ private fun SettingsScreen(state: OpenTendaState, vm: OpenTendaViewModel, activi
 }
 
 @Composable
-private fun SettingRow(key: String, original: String, edited: String, onChange: (String) -> Unit) {
-    val type = ConfigParser.inferType(original)
+private fun SettingRow(key: String, original: String, edited: String, meta: dev.bodo121.opentenda.data.KeyMetadata, onChange: (String) -> Unit) {
+    var expanded by remember(key) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
-        Text(key, style = MaterialTheme.typography.labelLarge)
-        when (type) {
-            InferredType.TOGGLE -> {
+        Text(meta.label, style = MaterialTheme.typography.labelLarge)
+        Text(key, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(meta.type.uppercase() + " · RISK: " + meta.risk.uppercase(), style = MaterialTheme.typography.labelSmall)
+        meta.help?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (meta.maybeInactive) Text("This key prefix may be inactive on this firmware.", color = MaterialTheme.colorScheme.tertiary)
+        when {
+            meta.type.equals("toggle", true) || ConfigParser.inferType(original) == InferredType.TOGGLE -> {
                 val choices = original == "on" || original == "off"
                 Row {
                     Text(edited)
@@ -182,10 +197,45 @@ private fun SettingRow(key: String, original: String, edited: String, onChange: 
                         onCheckedChange = { onChange(if (choices) if (it) "on" else "off" else if (it) "1" else "0") })
                 }
             }
-            else -> OutlinedTextField(edited, onChange, Modifier.fillMaxWidth(), singleLine = type != InferredType.STRUCTURED)
+            meta.type.equals("select", true) && meta.options.isNotEmpty() -> {
+                Button(onClick = { expanded = true }) { Text(edited.ifBlank { "Choose value" }) }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    meta.options.forEach { option ->
+                        DropdownMenuItem(text = { Text(option) }, onClick = { onChange(option); expanded = false })
+                    }
+                }
+            }
+            meta.type.equals("number", true) -> {
+                OutlinedTextField(
+                    value = edited,
+                    onValueChange = { candidate ->
+                        val number = candidate.toDoubleOrNull()
+                        if (candidate.isEmpty() || (number != null &&
+                            (meta.minimum == null || number >= meta.minimum) &&
+                            (meta.maximum == null || number <= meta.maximum))) onChange(candidate)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    label = { Text("Value" + (meta.minimum?.let { " · min " + it } ?: "") + (meta.maximum?.let { " · max " + it } ?: "")) }
+                )
+            }
+            else -> OutlinedTextField(value = edited, onValueChange = onChange, modifier = Modifier.fillMaxWidth(),
+                singleLine = meta.type != "structured", label = { Text(if (meta.type == "structured") "Structured value (raw)" else "Value") })
         }
         Divider()
     }
+}
+
+private fun settingCategory(key: String): String = when {
+    key.startsWith("wl2g", true) -> "2.4 GHz wireless"
+    key.startsWith("wl5g", true) -> "5 GHz wireless"
+    key.contains("mesh", true) -> "Mesh & roaming"
+    key.startsWith("sys.", true) -> "System"
+    key.startsWith("wan", true) || key.startsWith("lan", true) || key.startsWith("dhcp", true) -> "Network & DHCP"
+    key.startsWith("qos", true) || key.startsWith("adv.", true) || key.startsWith("upnp", true) -> "Services & QoS"
+    key.contains("filter", true) || key.contains("fence", true) -> "Firewall & filtering"
+    else -> "Other settings"
 }
 
 @Composable
