@@ -2,9 +2,8 @@ package dev.bodo121.opentenda.network
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.InputStream
@@ -90,18 +89,15 @@ class TelnetClient(
         while (System.nanoTime() < deadline) {
             val chunk = readAvailable(500)
             if (chunk.isNotEmpty()) transcript.append(chunk.toString(Charsets.UTF_8).replace("\r", ""))
-            val tail = transcript.toString().takeLast(120).lowercase()
+            val tail = transcript.toString().takeLast(160).trimEnd().lowercase()
             when {
-                Regex("(login|user ?name)\\s*:\\s*$").containsMatchIn(tail) -> {
+                tail.endsWith("login:") || tail.endsWith("username:") -> {
                     if (sentUser) throw TelnetAuthenticationException("Router repeated the login prompt; credentials may be wrong")
                     writeLine(username)
                     sentUser = true
                     transcript.clear()
                 }
-                Regex("password\\s*:\\s*$").containsMatchIn(tail) -> {
-                    if (!sentUser && username.isNotEmpty()) {
-                        // Some BusyBox builds ask only for a password after a pre-authenticated user.
-                    }
+                tail.endsWith("password:") -> {
                     if (sentPassword) throw TelnetAuthenticationException("Router repeated the password prompt; credentials may be wrong")
                     writeLine(password)
                     sentPassword = true
@@ -110,7 +106,7 @@ class TelnetClient(
                 transcript.contains("Login incorrect", ignoreCase = true) ||
                     transcript.contains("authentication failed", ignoreCase = true) ->
                     throw TelnetAuthenticationException("Router rejected the credentials")
-                Regex("[#$>]\\s*$").containsMatchIn(transcript.toString()) -> return@withContext
+                tail.endsWith("#") || tail.endsWith("$") || tail.endsWith(">") -> return@withContext
             }
         }
         throw TelnetException("Timed out waiting for router shell prompt")
@@ -121,7 +117,7 @@ class TelnetClient(
             val data = StringBuilder()
             val deadline = System.nanoTime() + timeoutMs * 1_000_000
             while (System.nanoTime() < deadline) {
-                val chunk = try { readAvailable(700) } catch (_: SocketTimeoutException) { ByteArray(0) }
+                val chunk = readAvailable(700)
                 if (chunk.isNotEmpty()) data.append(chunk.toString(Charsets.UTF_8).replace("\r", ""))
                 val parsed = ShellMarkerParser.parse(data.toString(), start, endPrefix)
                 if (parsed != null) return@withContext CommandResult(parsed.exitCode, parsed.output)
@@ -160,15 +156,15 @@ class TelnetClient(
             if (i + 1 >= combined.size) { pendingIac = combined.copyOfRange(i, combined.size); break }
             val command = combined[i + 1].toInt() and 0xff
             when (command) {
-                251, 253 -> { // WILL / DO -> DONT / WONT
+                251, 253 -> {
                     if (i + 2 < combined.size) {
                         output?.write(byteArrayOf(255.toByte(), (if (command == 251) 254 else 252).toByte(), combined[i + 2]))
                         output?.flush()
                         i += 3
                     } else { pendingIac = combined.copyOfRange(i, combined.size); break }
                 }
-                252, 254 -> i = (i + 3).coerceAtMost(combined.size) // WONT / DONT
-                250 -> { // subnegotiation through IAC SE
+                252, 254 -> i = (i + 3).coerceAtMost(combined.size)
+                250 -> {
                     val subStart = i
                     i += 2
                     var foundEnd = false
@@ -181,7 +177,6 @@ class TelnetClient(
                         i++
                     }
                     if (!foundEnd) {
-                        // Retain the whole subnegotiation so its terminator can arrive in a later TCP packet.
                         pendingIac = combined.copyOfRange(subStart, combined.size)
                         break
                     }
